@@ -229,6 +229,15 @@ const FW_DEFAULT_CONFIG = {
   "camera": {
     "mode": "pullback"
   },
+  "look": {
+    "exposure": 1,
+    "contrast": 1,
+    "saturation": 1,
+    "bloom": 1,
+    "bloomThreshold": 1,
+    "smoke": 1,
+    "fog": 1
+  },
   "moon": {
     "autoAvoid": true,
     "x": -430,
@@ -613,6 +622,15 @@ function fwNormConfig(raw) {
   C.scene.mode = fwSceneMode(C.scene.mode);
   C.camera = fwMergeDeep(FW_DEFAULT_CONFIG.camera, fwIsObj(raw.camera) ? raw.camera : {});
   C.camera.mode = fwCamMode(C.camera.mode);
+  // 画面 / 氛围全局参数（全局后期与大气，不受文字/烟花/运镜/场景影响）；全部是倍率，1.0 = 内置默认画面
+  C.look = fwMergeDeep(FW_DEFAULT_CONFIG.look, fwIsObj(raw.look) ? raw.look : {});
+  C.look.exposure = fwClampNum(C.look.exposure, 1.0, 0.6, 1.6);
+  C.look.contrast = fwClampNum(C.look.contrast, 1.0, 0.0, 2.0);
+  C.look.saturation = fwClampNum(C.look.saturation, 1.0, 0.0, 1.6);
+  C.look.bloom = fwClampNum(C.look.bloom, 1.0, 0.0, 2.0);
+  C.look.bloomThreshold = fwClampNum(C.look.bloomThreshold, 1.0, 0.6, 1.8);
+  C.look.smoke = fwClampNum(C.look.smoke, 1.0, 0.0, 2.0);
+  C.look.fog = fwClampNum(C.look.fog, 1.0, 0.0, 2.0);
   C.moon = fwMergeDeep(FW_DEFAULT_CONFIG.moon, fwIsObj(raw.moon) ? raw.moon : {});
   C.moon.autoAvoid = !!C.moon.autoAvoid;
   C.moon.x = fwClampNum(C.moon.x, FW_DEFAULT_CONFIG.moon.x, -520, 520);
@@ -669,6 +687,7 @@ async function fwFetchConfig() {
 }
 const CFG = await fwFetchConfig();
 const FWC = CFG.fireworks;                     // 烟花相关配置（简写）
+const LOOK = CFG.look;                         // 全局画面/氛围参数（曝光/对比/饱和/泛光/硝烟/远雾，倍率）
 const rndC = mulberry32(20261231);           // 静态建模随机
 const rndF = mulberry32((FWC.seed | 0) || 90417);   // 烟花随机（可在管理台改种子）
 const rv = (a, b) => a + rndC() * (b - a);
@@ -4630,6 +4649,12 @@ if (SCENE_MODE === 'guiyang') buildGuiyangScene();
 else if (SCENE_MODE === 'alpine') buildAlpineScene();
 else if (SCENE_MODE === 'manor') buildManorScene();
 
+// 全局画面参数（场景构建完成后套用）：曝光与远雾用倍率乘在场景基准值上
+const LOOK_BASE_EXPOSURE = renderer.toneMappingExposure;
+const LOOK_BASE_FOG = scene.fog.density;
+renderer.toneMappingExposure = LOOK_BASE_EXPOSURE * LOOK.exposure;
+scene.fog.density = LOOK_BASE_FOG * LOOK.fog;
+
 /* SCENES_BLOCK_END */
 
 /* =========================================================================
@@ -4894,7 +4919,7 @@ const sparkMat = new THREE.ShaderMaterial({
 });
 
 const smokeMat = new THREE.ShaderMaterial({
-  uniforms: { uTime: timeU, uPixelRatio: { value: DPR } },
+  uniforms: { uTime: timeU, uPixelRatio: { value: DPR }, uSmoke: { value: LOOK.smoke } },
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   vertexShader: `
     uniform float uTime; uniform float uPixelRatio;
@@ -4916,6 +4941,7 @@ const smokeMat = new THREE.ShaderMaterial({
       vColor = aColor; vSeed = aSeed;
     }`,
   fragmentShader: `
+    uniform float uSmoke;
     varying vec3 vColor; varying float vAlpha; varying float vSeed;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); float a=hash(i), b=hash(i+vec2(1.0,0.0)), c=hash(i+vec2(0.0,1.0)), d=hash(i+vec2(1.0,1.0)); return mix(mix(a,b,f.x), mix(c,d,f.x), f.y); }
@@ -4923,7 +4949,7 @@ const smokeMat = new THREE.ShaderMaterial({
       vec2 uv = gl_PointCoord - 0.5; float d = length(uv) * 2.0; if (d > 1.0) discard;
       float n = noise(gl_PointCoord * 3.4 + vSeed * 37.0) * 0.62 + noise(gl_PointCoord * 7.5 - vSeed * 21.0) * 0.38;
       float a = smoothstep(1.0, 0.12, d) * (0.4 + 0.6 * n) * vAlpha;
-      gl_FragColor = vec4(vColor * (0.5 + 0.7 * n), a * 0.16);
+      gl_FragColor = vec4(vColor * (0.5 + 0.7 * n), a * 0.16 * uSmoke);
     }`
 });
 
@@ -5801,15 +5827,15 @@ composer.setPixelRatio(DPR);
 composer.setSize(VIEW_W, VIEW_H);
 composer.addPass(new RenderPass(scene, camera));
 // Bloom 收敛：阈值提高、强度降低、半径收紧，只让真正的 HDR 火花/窗灯起晕，天空与城堡不过曝
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(VIEW_W, VIEW_H), 0.33, 0.46, 1.10);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(VIEW_W, VIEW_H), 0.33 * LOOK.bloom, 0.46, 1.10 * LOOK.bloomThreshold);
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 // 调色放在 OutputPass 之后的显示空间：S 曲线对比、冷暗部/暖高光分离、轻微提饱和、暗角与细颗粒
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uSpeed: { value: 0 }, uAspect: { value: VIEW_W / VIEW_H } },
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uSpeed: { value: 0 }, uAspect: { value: VIEW_W / VIEW_H }, uContrast: { value: LOOK.contrast }, uSat: { value: LOOK.saturation } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uTime; uniform float uSpeed; uniform float uAspect; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform float uTime; uniform float uSpeed; uniform float uAspect; uniform float uContrast; uniform float uSat; varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     void main(){
       vec2 uv = vUv; vec2 c = uv - 0.5; float r2 = dot(c, c);
@@ -5817,13 +5843,13 @@ const GradeShader = {
       vec3 col = texture2D(tDiffuse, uv).rgb;
       // 电影感 S 曲线（轻柔，不压死夜空细节）
       vec3 s = col * col * (3.0 - 2.0 * col);
-      col = mix(col, s, 0.20);
+      col = mix(col, s, 0.20 * uContrast);
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       // 冷暗部 + 暖高光分离色调
       col += vec3(-0.008, 0.004, 0.026) * (1.0 - smoothstep(0.02, 0.42, l));
       col *= mix(vec3(1.0, 0.984, 0.95), vec3(1.0), smoothstep(0.45, 0.95, l));
       // 略提饱和，让烟花颜色更饱满
-      col = mix(vec3(l), col, 1.10);
+      col = mix(vec3(l), col, 1.10 * uSat);
       // 暗角（柔和，不吞掉四角烟花）
       float vig = smoothstep(0.98, 0.26, sqrt(r2));
       col *= mix(0.66, 1.0, vig);
@@ -6522,6 +6548,7 @@ window.__CASTLE__ = {
   scene, camera, renderer, composer, water, shells, controls,
   timeline: { WEAVE_DUR, PULL_DUR, HOLD_DUR, T_FAR, get CYCLE() { return CYCLE; }, TEXT_T0: TL[0] ? TL[0].t0 : 0, NAME_T0: TL[1] ? TL[1].t0 : 0, FAR_POS, FAR_FOV: farFovDyn },
   config: CFG,
+  look: CFG.look,
   lines: TL.map(L => ({ id: L.cfg.id, get text() { return L.chars.join(''); }, t0: L.t0, gap: L.cfg.gap, gapEff: L.gapEff, life: L.life, mode: L.mode, get sx() { return L.sx; }, get dx() { return L.dx; }, pts: L.geoCount, mat: L.mat, points: L.pts })),
   name: { get chars() { return TL[1] ? TL[1].chars.join('') : ''; }, get gap() { return TL[1] ? TL[1].cfg.gap : 0; }, get gapEff() { return TL[1] ? TL[1].gapEff : 0; }, get life() { return TL[1] ? TL[1].life : 0; }, get mode() { return TL[1] ? TL[1].mode : 'volley'; }, get t0() { return TL[1] ? TL[1].mat.uniforms.uT0.value : 0; }, get sx() { return TL[1] ? TL[1].sx : 1; }, get dx() { return TL[1] ? TL[1].dx : 0; }, get pts() { return TL[1] ? TL[1].geoCount : 0; } },
   pull: { p0: _PULL_P0, q0: _PULL_Q0, q1: FAR_QUAT, tangent: PULL_TANGENT, get alpha() { return PULL_ALPHA; }, get spinP() { return PULL_SPIN_P; } },
