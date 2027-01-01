@@ -6214,10 +6214,13 @@ const GradeShader = {
           vec2 dlt = (puv - uv) * uMotion;
           float dl = length(dlt);
           if (dl > 0.0001) {
-            dlt *= min(1.0, 0.018 / dl);
+            dlt *= min(1.0, 0.016 / dl);
+            // 14 次采样 + 固定屏幕空间抖动（不带时间）：采样点间距压到 1px 内，亮火星拖成连续光线而不是一串虚点；
+            // 相邻像素用固定 IGN 相位交错，不随时间变化，避免“光线闪/抖动噪点”
+            float jitM = fract(52.9829189 * fract(dot(gl_FragCoord.xy + vec2(17.0, 5.0), vec2(0.06711056, 0.00583715))));
             col = vec3(0.0);
-            for (int mi = 0; mi < 7; mi++) col += texture2D(tDiffuse, clamp(uv + dlt * (float(mi) / 6.0 - 0.5), vec2(0.001), vec2(0.999))).rgb;
-            col /= 7.0;
+            for (int mi = 0; mi < 14; mi++) col += texture2D(tDiffuse, clamp(uv + dlt * ((float(mi) + jitM) / 14.0 - 0.5), vec2(0.001), vec2(0.999))).rgb;
+            col /= 14.0;
           } else col = texture2D(tDiffuse, uv).rgb;
         } else col = texture2D(tDiffuse, uv).rgb;
       } else col = texture2D(tDiffuse, uv).rgb;
@@ -6225,7 +6228,8 @@ const GradeShader = {
       if (uGod > 0.002) {
         vec2 toLight = uMoonUv - uv;
         float distL = length(toLight);
-        float jit = hash(gl_FragCoord.xy + vec2(fract(uTime * 7.0) * 19.0, 3.0));
+        // 固定屏幕空间抖动（IGN），绝不能带 uTime：否则每帧抖动图案变化，月光光柱会一直“闪/噪点闪烁”
+        float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         vec3 shaft = vec3(0.0);
         float wsum = 0.0;
         for (int gi = 0; gi < 16; gi++) {
@@ -6286,14 +6290,14 @@ function updateDesktopFx(dt, still) {
     moon.getWorldPosition(_fxMoon); _fxMoon.project(camera);
     const vis = (_fxMoon.z < 1 && _fxMoon.z > -1) ? clamp((1.35 - Math.abs(_fxMoon.x)) * 3.0, 0, 1) * clamp((1.35 - Math.abs(_fxMoon.y)) * 3.0, 0, 1) : 0;
     gradePass.uniforms.uMoonUv.value.set(_fxMoon.x * 0.5 + 0.5, _fxMoon.y * 0.5 + 0.5);
-    gradePass.uniforms.uGod.value = 0.55 * vis;
+    gradePass.uniforms.uGod.value = 0.48 * vis;
   } else gradePass.uniforms.uGod.value = 0;
   let motion = 0;
   const jump = !_fxHasPrev || !!still || !(dt > 0) || dt > 0.12 || Math.abs(simTime - _fxPrevSimT) > 0.3;
   if (QLT.motionBlur && !jump) {
     const dotq = Math.abs(_fxPrevQuat.dot(camera.quaternion));
     const angSpeed = 2 * Math.acos(clamp(dotq, 0, 1)) / dt;
-    motion = clamp(angSpeed * 0.72, 0, 1);
+    motion = clamp(angSpeed * 0.60, 0, 1);
   }
   gradePass.uniforms.uMotion.value = motion;
   gradePass.uniforms.uCurProjInv.value.copy(camera.projectionMatrixInverse);
