@@ -75,11 +75,13 @@ button{cursor:pointer}
 .ltitle h2{font-size:16px}
 .ltitle small{color:var(--mut);font-size:12px}
 .badge{font-size:11px;padding:3px 8px;border-radius:7px;background:rgba(255,207,122,.14);color:var(--gold);font-weight:700}
-.line .card-h{cursor:default}
-.ltitle{cursor:pointer;user-select:none}
-.ltitle:hover .badge{filter:brightness(1.15)}
+.line .card-h{cursor:pointer;user-select:none}
+.line .card-h:hover .badge{filter:brightness(1.15)}
+.line .hactions{cursor:default}
+.line .hactions .miniChk{cursor:pointer}
+.ltitle{user-select:none}
 .line.collapsed .body{display:none}
-.line.collapsed .card-h{margin-bottom:0}
+.line.collapsed .card-h{margin-bottom:0;border-bottom:none}
 .line-toggle{flex:none;font-size:12px;line-height:1}
 .line.off{opacity:.52}
 .line.off .body{pointer-events:none}
@@ -545,7 +547,7 @@ function renderLine(ln, i) {
   if (lineOpen[lineKey] === undefined) lineOpen[lineKey] = (i === 0);
   const isOpen = lineOpen[lineKey] !== false;
   return '<article class="card line ' + (ln.enabled === false ? 'off' : '') + (isOpen ? '' : ' collapsed') + '" data-line="' + i + '">' +
-    '<div class="card-h"><div class="ltitle" data-action="toggleLine" data-idx="' + i + '" title="点击折叠 / 展开这一行" role="button" tabindex="0" aria-expanded="' + isOpen + '"><span class="badge">第 ' + (i + 1) + ' 行</span><h2 class="ltxt">' + esc(ln.text) + '</h2>' +
+    '<div class="card-h" data-action="toggleLine" data-idx="' + i + '" title="点击这一行标题栏折叠 / 展开"><div class="ltitle" role="button" tabindex="0" aria-expanded="' + isOpen + '" title="点击折叠 / 展开这一行"><span class="badge">第 ' + (i + 1) + ' 行</span><h2 class="ltxt">' + esc(ln.text) + '</h2>' +
     '<small><span class="lcnt">' + chars + '</span> 个字 · <span class="lcnt">' + chars + '</span> 发礼花</small></div>' +
     '<div class="hactions"><label class="miniChk"><input type="checkbox" data-path="text.lines.' + i + '.enabled" ' + (ln.enabled !== false ? 'checked' : '') + '> 启用</label>' +
     '<button class="iconbtn line-toggle" type="button" data-action="toggleLine" data-idx="' + i + '" title="' + (isOpen ? '折叠这一行' : '展开这一行') + '" aria-expanded="' + isOpen + '">' + (isOpen ? '▾' : '▸') + '</button>' +
@@ -805,6 +807,7 @@ document.addEventListener('click', async e => {
       renderAll(); afterAnyChange(); toast('已添加第 ' + cfg.text.lines.length + ' 行，可修改文字/位置/颜色');
     }
     else if (act === 'toggleLine') {
+      if (e.target.closest('.miniChk')) return;   // 点“启用”勾选框只切换开关，不折叠/展开
       const card = btn.closest('.line'); if (!card) return;
       const li = Number(card.dataset.line), ln = cfg.text.lines[li]; if (!ln) return;
       const key = ln.id || ('line_' + li);
