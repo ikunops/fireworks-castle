@@ -80,6 +80,60 @@ def norm_times(v, default, maxn=80, hi=30.0):
     return out
 
 
+# 文字烟花燃放方式（与网页 / 管理台保持一致）：
+# volley = 一轮齐放（默认）：整行约0.9s内先后炸开，停留约12s；custom = 逐字自调：按 gap 依次炸开，停留约8.4s
+TEXT_VOLLEY_SPAN = 0.9
+TEXT_LINE_GAP = 0.46
+CUSTOM_MODE_VALUES = ('custom', 'sequence', 'manual', 'free', '逐字', '逐字自调', '自调')
+VALID_MODE_VALUES = ('volley',) + CUSTOM_MODE_VALUES
+
+
+def norm_line_mode(ln):
+    if not isinstance(ln, dict):
+        return 'volley'
+    s = str(ln.get('mode') or '').strip().lower()
+    return 'custom' if s in CUSTOM_MODE_VALUES else 'volley'
+
+
+def line_char_count(ln):
+    return len(str((ln or {}).get('text') or ''))
+
+
+def line_burst_span(ln):
+    n = line_char_count(ln)
+    if n <= 1:
+        return 0.0
+    if norm_line_mode(ln) == 'volley':
+        return TEXT_VOLLEY_SPAN
+    return (n - 1) * float(ln.get('gap') or 0.4)
+
+
+def reflow_text_starts(lines):
+    """按当前起始秒顺序把启用文字行排紧凑：齐放按0.9s跨度、逐字按(n-1)*gap算上一行占用时长。"""
+    active = [i for i, ln in enumerate(lines) if ln.get('enabled', True) is not False and line_char_count(ln) > 0]
+    if not active:
+        return
+    order = sorted(active, key=lambda i: (float(lines[i].get('start') or 0), i))
+    bases = []
+    for i in active:
+        try:
+            bases.append(float(lines[i].get('start') or 0))
+        except Exception:
+            pass
+    try:
+        cur = float(lines[order[0]].get('start') or 0)
+    except Exception:
+        cur = 0.0
+    if bases:
+        cur = min(bases)
+    cur = max(0.0, min(60.0, cur))
+    lines[order[0]]['start'] = round(cur, 2)
+    for k in range(1, len(order)):
+        prev = lines[order[k - 1]]
+        cur = min(60.0, cur + line_burst_span(prev) + TEXT_LINE_GAP)
+        lines[order[k]]['start'] = round(cur, 2)
+
+
 def norm_line(ln, i):
     defs = DEFAULT_CFG['text']['lines']
     base = copy.deepcopy(defs[min(i, len(defs) - 1)])
@@ -97,6 +151,7 @@ def norm_line(ln, i):
     base['width'] = rnd(clamp_num(ln.get('width'), 30, 640, base['width']))
     base['height'] = rnd(clamp_num(ln.get('height'), 14, 260, base['height']))
     base['start'] = rnd(clamp_num(ln.get('start'), 0, 60, base['start']), 3)
+    base['mode'] = norm_line_mode(ln)
     base['gap'] = rnd(clamp_num(ln.get('gap'), 0.08, 1.5, base['gap']), 3)
     base['rise'] = rnd(clamp_num(ln.get('rise'), 0.5, 3.0, base['rise']), 3)
     base['font'] = as_str(ln.get('font'), base['font'], 200)
@@ -155,7 +210,12 @@ def normalize_config(raw):
         C['text']['enabled'] = as_bool(t.get('enabled'), True)
         lines = t.get('lines')
         if isinstance(lines, list) and lines:
-            C['text']['lines'] = [norm_line(ln, i) for i, ln in enumerate(lines[:3])]
+            raw_lines = lines[:3]
+            # 旧配置没有 mode：按新默认“一轮齐放”归一化，并重排旧的多行起始秒（只迁移一次；保存后各字段齐全不再触发）
+            legacy_mode = any((not isinstance(l, dict)) or (str(l.get('mode') or '').strip().lower() not in VALID_MODE_VALUES) for l in raw_lines)
+            C['text']['lines'] = [norm_line(ln, i) for i, ln in enumerate(raw_lines)]
+            if legacy_mode:
+                reflow_text_starts(C['text']['lines'])
     fw = raw.get('fireworks')
     if isinstance(fw, dict):
         D = DEFAULT_CFG['fireworks']

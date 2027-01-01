@@ -236,6 +236,7 @@ const FW_DEFAULT_CONFIG = {
         "width": 236,
         "height": 60,
         "start": 1.45,
+        "mode": "volley",
         "gap": 0.46,
         "rise": 1.42,
         "font": "900 258px \"Times New Roman\", Georgia, \"Noto Serif SC\", serif",
@@ -506,6 +507,42 @@ const FW_DEFAULT_CONFIG = {
   }
 };
 const FW_CONF_REMOTE = 'https://www.hc0f1414e.nyat.app:17360/fireworks/fireworks-config.json';
+// 文字烟花燃放方式（与 console/admin.html、console/server.py 保持一致）：
+// volley = 一轮齐放：整行所有字压缩在 TEXT_VOLLEY_SPAN 秒内先后炸开，再一起停留 TEXT_LIFE_VOLLEY 秒；
+// custom = 逐字自调：沿用原来的 gap 逐字炸开，每个字亮 TEXT_LIFE_CUSTOM 秒。
+const TEXT_VOLLEY_SPAN = 0.9;
+const TEXT_LINE_GAP = 0.46;
+const TEXT_LIFE_CUSTOM = 8.4;
+const TEXT_LIFE_VOLLEY = 12.0;
+function fwLineMode(ln) {
+  var s = String((ln && ln.mode) || '').toLowerCase();
+  return (s === 'custom' || s === 'sequence' || s === 'manual' || s === 'free' || s === '逐字' || s === '逐字自调' || s === '自调') ? 'custom' : 'volley';
+}
+function fwTextLen(ln) { return Array.from(String((ln && ln.text) || '')).length; }
+function fwLineGapEff(ln) {
+  var n = fwTextLen(ln);
+  if (n <= 1) return 0;
+  return fwLineMode(ln) === 'volley' ? TEXT_VOLLEY_SPAN / (n - 1) : (Number(ln.gap) || 0.4);
+}
+function fwLineSpan(ln) {
+  var n = fwTextLen(ln);
+  if (n <= 1) return 0;
+  return (n - 1) * fwLineGapEff(ln);
+}
+function fwReflowTextStarts(lines) {
+  var active = [];
+  for (var i = 0; i < lines.length; i++) if (lines[i] && lines[i].enabled !== false && fwTextLen(lines[i]) > 0) active.push(i);
+  if (!active.length) return;
+  var order = active.slice().sort(function (a, b) { return (Number(lines[a].start) || 0) - (Number(lines[b].start) || 0) || a - b; });
+  var starts = active.map(function (i) { return Number(lines[i].start); }).filter(function (x) { return isFinite(x); });
+  var cur = Math.max(0, Math.min(60, starts.length ? Math.min.apply(null, starts) : (Number(lines[order[0]].start) || 0)));
+  lines[order[0]].start = Math.round(cur * 100) / 100;
+  for (var k = 1; k < order.length; k++) {
+    var prev = lines[order[k - 1]];
+    cur = Math.min(60, cur + fwLineSpan(prev) + TEXT_LINE_GAP);
+    lines[order[k]].start = Math.round(cur * 100) / 100;
+  }
+}
 function fwClone(o) { return JSON.parse(JSON.stringify(o)); }
 function fwIsObj(v) { return v && typeof v === 'object' && !Array.isArray(v); }
 function fwMergeDeep(base, over) {
@@ -535,6 +572,7 @@ function fwNormLine(ln, i) {
     else base[k] = String(ln[k]);
   });
   base.id = base.id || ('line' + i);
+  base.mode = fwLineMode(base);
   return base;
 }
 function fwNormConfig(raw) {
@@ -542,7 +580,17 @@ function fwNormConfig(raw) {
   if (!fwIsObj(raw)) return C;
   if (fwIsObj(raw.text)) {
     if (typeof raw.text.enabled === 'boolean') C.text.enabled = raw.text.enabled;
-    if (Array.isArray(raw.text.lines) && raw.text.lines.length) C.text.lines = raw.text.lines.slice(0, 3).map(fwNormLine);
+    if (Array.isArray(raw.text.lines) && raw.text.lines.length) {
+      var rawLines = raw.text.lines.slice(0, 3);
+      // 旧配置没有 mode：按新默认“一轮齐放”迁移，并按齐放跨度重排多行起始秒（与 server.py / admin.html 规则一致）
+      var legacyMode = rawLines.some(function (l) {
+        if (!fwIsObj(l)) return true;
+        var s = String(l.mode == null ? '' : l.mode).toLowerCase();
+        return !(s === 'volley' || s === 'custom' || s === 'sequence' || s === 'manual' || s === 'free' || s === '逐字' || s === '逐字自调' || s === '自调');
+      });
+      C.text.lines = rawLines.map(fwNormLine);
+      if (legacyMode) fwReflowTextStarts(C.text.lines);
+    }
   }
   if (fwIsObj(raw.fireworks)) C.fireworks = fwMergeDeep(FW_DEFAULT_CONFIG.fireworks, raw.fireworks);
   if (!Array.isArray(C.fireworks.rounds)) C.fireworks.rounds = fwClone(FW_DEFAULT_CONFIG.fireworks.rounds);
@@ -3091,7 +3139,7 @@ function queueLineCharShells(L, tFirst, i) {
   const jT = cfg.jT == null ? 0.35 : cfg.jT, jV = cfg.jV == null ? 1.6 : cfg.jV;
   const tvy = cfg.trailVy || [-2.6, 0.4], tl = cfg.trailLife || [0.5, 0.95], ts = cfg.trailSize || [1.35, 1.8];
   const center = lineCharCenter(L, i);
-  const burstAt = tFirst + i * cfg.gap, rise = cfg.rise, launchAt = burstAt - rise;
+  const burstAt = tFirst + i * (L.gapEff == null ? cfg.gap : L.gapEff), rise = cfg.rise, launchAt = burstAt - rise;
   const rks = (cfg.rockets && cfg.rockets.length) ? cfg.rockets : [[-60 + (120 * (i + 0.5)) / n, 40]];
   const rk = rks[i % rks.length];
   const from = new THREE.Vector3(rk[0] + fr(-jX, jX), 0.6, rk[1] + fr(-jZ, jZ));
@@ -3248,19 +3296,19 @@ function fwColor(arr) {
   c.setRGB(Number(arr[0]) || 0, Number(arr[1]) || 0, Number(arr[2]) || 0);
   return c;
 }
-// 文字烟花材质工厂：uT0=第一发爆开时刻、uGap=相邻两发的间隔；uTextSx/uTextDx/uBaseX 做窄屏自适应与水平定位
-function makeTextMaterial(t0, gap) {
+// 文字烟花材质工厂：uT0=第一发爆开时刻、uGap=相邻两发的间隔、uLife=单字可见总时长；uTextSx/uTextDx/uBaseX 做窄屏自适应与水平定位
+function makeTextMaterial(t0, gap, life) {
   return new THREE.ShaderMaterial({
-    uniforms: { uTime: timeU, uPixelRatio: { value: DPR }, uT0: { value: t0 }, uGap: { value: gap }, uTextSx: { value: 1 }, uTextDx: { value: 0 }, uBaseX: { value: 0 } },
+    uniforms: { uTime: timeU, uPixelRatio: { value: DPR }, uT0: { value: t0 }, uGap: { value: gap }, uLife: { value: life == null ? TEXT_LIFE_CUSTOM : life }, uTextSx: { value: 1 }, uTextDx: { value: 0 }, uBaseX: { value: 0 } },
     transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending,
     vertexShader: `
-    uniform float uTime; uniform float uPixelRatio; uniform float uT0; uniform float uGap; uniform float uTextSx; uniform float uTextDx; uniform float uBaseX;
+    uniform float uTime; uniform float uPixelRatio; uniform float uT0; uniform float uGap; uniform float uLife; uniform float uTextSx; uniform float uTextDx; uniform float uBaseX;
     attribute vec3 aColor; attribute vec3 aVel; attribute vec3 aCenter; attribute float aDigit; attribute float aSize; attribute float aSeed;
     varying vec3 vColor; varying float vAlpha;
     void main(){
       float tb = uT0 + aDigit * uGap;
       float t = uTime - tb;
-      if (t < 0.0 || t > 8.4) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vAlpha = 0.0; vColor = vec3(0.0); return; }
+      if (t < 0.0 || t > uLife) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vAlpha = 0.0; vColor = vec3(0.0); return; }
       // 从爆心向各自字形位置飞散：轻微过冲后收拢（像一颗颗星被“摆”成字）
       float kk = 4.6, ww = 7.5;
       float f = 1.0 - exp(-kk * t) * (cos(ww * t) + (kk / ww) * sin(ww * t));
@@ -3272,7 +3320,7 @@ function makeTextMaterial(t0, gap) {
       vec4 mv = modelViewMatrix * vec4(p, 1.0);
       gl_Position = projectionMatrix * mv;
       float ign = smoothstep(0.0, 0.045, t);
-      float outFade = 1.0 - smoothstep(6.1, 8.3, t);
+      float outFade = 1.0 - smoothstep(uLife - 2.3, uLife - 0.1, t);
       float tw = 0.80 + 0.20 * sin(uTime * (4.5 + aSeed * 6.5) + aSeed * 61.0);
       float breathe = 1.0 + 0.18 * sin(uTime * 2.2 + position.x * 0.035);
       float settle = 0.55 + 0.45 * smoothstep(0.0, 0.75, t);  // 炸开瞬间更亮更大，随后收成清晰字形
@@ -3355,18 +3403,21 @@ function buildTextLines() {
     const pos = new THREE.Vector3(0, cfg.y, cfg.z);
     const centersBase = chars.map((_, i) => new THREE.Vector3(((i + 0.5) / n - 0.5) * layoutW, cfg.y, cfg.z));
     const t0 = T_FAR + cfg.start;
-    const mat = makeTextMaterial(t0, cfg.gap);
+    const mode = fwLineMode(cfg);
+    const gapEff = fwLineGapEff(cfg);
+    const life = mode === 'volley' ? TEXT_LIFE_VOLLEY : TEXT_LIFE_CUSTOM;
+    const mat = makeTextMaterial(t0, gapEff, life);
     mat.uniforms.uBaseX.value = cfg.x || 0;
     const geo = buildCharFireworkGeometry(chars.join(''), colors, centersBase, pos, layoutW, cfg.height, cfg.font, cfg.strokeW || 0, Math.max(1, Math.round(cfg.step || 3)), cfg.sizeLo, cfg.sizeHi);
     const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 6; scene.add(pts);
-    TL.push({ cfg, chars, colors, mat, pts, geoCount: geo.attributes.position.count, sx: 1, dx: 0, t0, idx: TL.length, cell: cell, layoutW: layoutW });
+    TL.push({ cfg, chars, colors, mat, pts, geoCount: geo.attributes.position.count, sx: 1, dx: 0, t0, gapEff: gapEff, life: life, mode: mode, idx: TL.length, cell: cell, layoutW: layoutW });
   });
 }
 buildTextLines();
-// 一轮时长：默认 33.0s；若管理台加了更长的文字行/更晚的礼花，自动延长到足够播完再循环
+// 一轮时长：默认约 35s；若管理台加了更长的文字行/更晚的礼花，自动延长到足够播完再循环
 {
   let maxEnd = 0;
-  for (const L of TL) maxEnd = Math.max(maxEnd, L.cfg.start + (L.chars.length - 1) * L.cfg.gap + 8.4);
+  for (const L of TL) maxEnd = Math.max(maxEnd, L.cfg.start + (L.chars.length - 1) * L.gapEff + L.life);
   let fwEnd = 0;
   if (FWC.willow.enabled) fwEnd = Math.max(fwEnd, FWC.willow.t + 2.5);
   for (const rd of (FWC.rounds || [])) fwEnd = Math.max(fwEnd, rd.t + rd.span + 0.6);
@@ -4004,8 +4055,8 @@ window.__CASTLE__ = {
   scene, camera, renderer, composer, water, shells, controls,
   timeline: { WEAVE_DUR, PULL_DUR, HOLD_DUR, T_FAR, get CYCLE() { return CYCLE; }, TEXT_T0: TL[0] ? TL[0].t0 : 0, NAME_T0: TL[1] ? TL[1].t0 : 0, FAR_POS, FAR_FOV: farFovDyn },
   config: CFG,
-  lines: TL.map(L => ({ id: L.cfg.id, get text() { return L.chars.join(''); }, t0: L.t0, gap: L.cfg.gap, get sx() { return L.sx; }, get dx() { return L.dx; }, pts: L.geoCount, mat: L.mat, points: L.pts })),
-  name: { get chars() { return TL[1] ? TL[1].chars.join('') : ''; }, get gap() { return TL[1] ? TL[1].cfg.gap : 0; }, get t0() { return TL[1] ? TL[1].mat.uniforms.uT0.value : 0; }, get sx() { return TL[1] ? TL[1].sx : 1; }, get dx() { return TL[1] ? TL[1].dx : 0; }, get pts() { return TL[1] ? TL[1].geoCount : 0; } },
+  lines: TL.map(L => ({ id: L.cfg.id, get text() { return L.chars.join(''); }, t0: L.t0, gap: L.cfg.gap, gapEff: L.gapEff, life: L.life, mode: L.mode, get sx() { return L.sx; }, get dx() { return L.dx; }, pts: L.geoCount, mat: L.mat, points: L.pts })),
+  name: { get chars() { return TL[1] ? TL[1].chars.join('') : ''; }, get gap() { return TL[1] ? TL[1].cfg.gap : 0; }, get gapEff() { return TL[1] ? TL[1].gapEff : 0; }, get life() { return TL[1] ? TL[1].life : 0; }, get mode() { return TL[1] ? TL[1].mode : 'volley'; }, get t0() { return TL[1] ? TL[1].mat.uniforms.uT0.value : 0; }, get sx() { return TL[1] ? TL[1].sx : 1; }, get dx() { return TL[1] ? TL[1].dx : 0; }, get pts() { return TL[1] ? TL[1].geoCount : 0; } },
   pull: { p0: _PULL_P0, q0: _PULL_Q0, q1: FAR_QUAT, tangent: PULL_TANGENT, get alpha() { return PULL_ALPHA; }, get spinP() { return PULL_SPIN_P; } },
   fit: { get narrow() { return viewNarrow; }, get textSx() { return TL[0] ? TL[0].sx : 1; }, get farFov() { return farFovDyn; }, apply: applyViewFit },
   trees: treeStats,
