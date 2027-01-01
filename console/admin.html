@@ -303,6 +303,7 @@ const PALETTES = [
 let cfg = null, savedStr = '', meta = {}, previewTime = 16.9, previewOn = true, tab = 'text';
 let previewTimer = null, pvSeq = 0, aspect = 'desktop';
 let previewUiHidden = false, previewRecording = false, previewPending = '', previewRecPhase = '', previewRecElapsed = 0, previewRecTotal = 0, previewRecTimer = null, previewRecWatch = null, previewShotWatch = null;
+let previewCap = null, recordWin = null, usingPopupRec = false, recordWinPoll = null;   // 预览安全上下文能力 / 顶层高清录制小窗（HTTP 管理台下 iframe 无 WebCodecs，改由 HTTPS 小窗离线编码标准 MP4）
 const lineOpen = Object.create(null);   // 文字行折叠状态（仅界面状态，不写入配置）
 const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
@@ -449,6 +450,9 @@ async function enterApp() {
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   syncTopbarHeight();
   previewUiHidden = false; previewRecording = false; previewPending = ''; previewRecPhase = ''; previewRecElapsed = 0; previewRecTotal = 0;
+  previewCap = null; usingPopupRec = false;
+  clearInterval(recordWinPoll); recordWinPoll = null;
+  if (recordWin) { try { recordWin.close(); } catch (e) {} } recordWin = null;
   stopRecTimer(); updatePreviewTools();
   try {
     const r = await api('/api/config');
@@ -512,8 +516,10 @@ function updatePreviewExportOverlay() {
   const title = $('#pvExpTitle'), tip = $('#pvExpTip'), bar = $('#pvExpBar');
   const pct = previewRecTotal > 0 ? Math.max(0, Math.min(100, Math.round(previewRecElapsed / previewRecTotal * 100))) : 0;
   if (previewPending === 'start') {
-    title.textContent = '正在准备离线渲染…';
-    tip.textContent = '马上开始逐帧渲染完整一轮演出，完成后自动保存';
+    title.textContent = usingPopupRec ? '正在打开高清录制小窗…' : '正在准备离线渲染…';
+    tip.textContent = usingPopupRec
+      ? '管理台是 HTTP 地址，预览内不能直接离线编码；已改用独立 HTTPS 录制小窗，马上自动逐帧渲染完整一轮演出'
+      : '马上开始逐帧渲染完整一轮演出，完成后自动保存';
     bar.style.width = '0%';
   } else if (previewPending === 'stop' || previewRecPhase === 'finalizing') {
     title.textContent = '正在封装保存 MP4…';
@@ -521,7 +527,9 @@ function updatePreviewExportOverlay() {
     bar.style.width = '100%';
   } else {
     title.textContent = '正在离线渲染完整视频… ' + pct + '%';
-    tip.textContent = '逐帧渲染 ' + fmtRecTime(previewRecTotal) + ' 演出（离线速度比实时快，进度条跑得快是正常的），完成后自动保存';
+    tip.textContent = usingPopupRec
+      ? '高清录制小窗正在逐帧渲染 ' + fmtRecTime(previewRecTotal) + ' 演出（固定 60fps 标准 MP4），请保持管理台和录制小窗打开，完成后自动保存'
+      : '逐帧渲染 ' + fmtRecTime(previewRecTotal) + ' 演出（离线速度比实时快，进度条跑得快是正常的），完成后自动保存';
     bar.style.width = pct + '%';
   }
 }
@@ -554,6 +562,61 @@ function refreshPreview(forceNow) {
   };
   if (forceNow === true) run(); else previewTimer = setTimeout(run, 900);
 }
+function recordPageUrl() {
+  const seq = ++pvSeq;
+  const ar = aspect === 'mobile' ? 'portrait' : 'landscape';
+  return PUBLIC_URL + '?t=0&rec=1&ar=' + ar + '&ui=0&pv=' + Date.now() + '_r' + seq + '#cfg=' + b64url(JSON.stringify(cfg));
+}
+function closeRecordPopup() {
+  const w = recordWin; recordWin = null; usingPopupRec = false;
+  clearInterval(recordWinPoll); recordWinPoll = null;
+  if (w) setTimeout(() => { try { w.close(); } catch (e) {} }, 120);
+}
+function startRecordWinPoll() {
+  clearInterval(recordWinPoll);
+  recordWinPoll = setInterval(() => {
+    if (!usingPopupRec || !recordWin) { clearInterval(recordWinPoll); recordWinPoll = null; return; }
+    if (!recordWin.closed) return;
+    // 用户手动关闭了高清录制小窗：立刻结束录制状态，避免遮罩和按钮一直卡住
+    const wasRec = previewRecording;
+    recordWin = null; usingPopupRec = false;
+    clearInterval(recordWinPoll); recordWinPoll = null;
+    previewPending = ''; previewRecording = false; previewRecPhase = '';
+    stopRecTimer(); clearTimeout(previewRecWatch);
+    updatePreviewTools();
+    toast(wasRec ? '高清录制小窗被关闭，本轮录制已取消' : '高清录制小窗已关闭', 'err');
+  }, 400);
+}
+function openPopupRecord() {
+  if (!cfg) return;
+  let w = null;
+  try {
+    const sw = (window.screen && screen.availWidth) || 1280, sh = (window.screen && screen.availHeight) || 800;
+    const pw = 520, ph = 320;
+    const left = Math.max(0, Math.round(sw - pw - 28));
+    const top = Math.max(0, Math.round(sh - ph - 72));
+    w = window.open(recordPageUrl(), 'fw_hd_recorder', 'popup=yes,width=' + pw + ',height=' + ph + ',left=' + left + ',top=' + top);
+  } catch (e) { w = null; }
+  if (!w) {
+    previewPending = ''; usingPopupRec = false; recordWin = null; updatePreviewTools();
+    toast('高清录制小窗被浏览器拦截了，请允许本站弹出窗口后重新点“录视频”', 'err');
+    return;
+  }
+  recordWin = w; usingPopupRec = true;
+  startRecordWinPoll();
+  previewPending = 'start'; previewRecElapsed = 0; previewRecTotal = 0; previewRecPhase = '';
+  updatePreviewTools();
+  try { w.focus(); } catch (e) {}
+  clearTimeout(previewRecWatch);
+  previewRecWatch = setTimeout(() => {
+    if (usingPopupRec && previewPending === 'start') {
+      closeRecordPopup();
+      previewPending = ''; previewRecording = false; previewRecPhase = ''; stopRecTimer();
+      updatePreviewTools();
+      toast('高清录制小窗启动超时，请确认没有关闭小窗或被浏览器拦截后重试', 'err');
+    }
+  }, 30000);
+}
 $('#pv').addEventListener('load', () => {
   $('#pvLoading').classList.remove('show');
   postPreviewCmd('get-state');
@@ -561,28 +624,37 @@ $('#pv').addEventListener('load', () => {
 setTimeout(() => { const pv = $('#pv'); if (pv && pv.src) $('#pvLoading').classList.remove('show'); }, 6000);
 window.addEventListener('message', e => {
   const d = e.data; if (!d) return;
-  const pv = $('#pv'); if (!pv || e.source !== pv.contentWindow) return;
+  const pv = $('#pv');
+  const fromPreview = !!(pv && e.source === pv.contentWindow);
+  const fromPopup = !!(usingPopupRec && recordWin && e.source === recordWin);
+  if (!fromPreview && !fromPopup) return;
   if (d.type === 'fireworks-preview-state') {
+    if (fromPreview) previewCap = { secure: !!d.secureContext, webcodecs: !!d.webcodecs, popup: !!d.popupRecorder };
     if (d.error) {
       previewPending = ''; previewRecording = false;
       stopRecTimer(); clearTimeout(previewRecWatch); clearTimeout(previewShotWatch);
+      if (fromPopup) closeRecordPopup();
       updatePreviewTools(); toast(d.error, 'err'); return;
     }
-    if (typeof d.uiHidden === 'boolean') previewUiHidden = d.uiHidden;
+    if (typeof d.uiHidden === 'boolean' && fromPreview) previewUiHidden = d.uiHidden;
     if (typeof d.recording === 'boolean') {
-      if (d.recording) {
-        if (!previewRecording) {
-          previewRecording = true;
-          previewPending = ''; clearTimeout(previewRecWatch);
-          startRecTimer();
+      if (fromPopup && !d.recording && previewPending === 'start') {
+        // 录制小窗刚打开时的初始状态（尚未开始自动录制），保持“准备中”等待它启动
+      } else {
+        if (d.recording) {
+          if (!previewRecording) {
+            previewRecording = true;
+            previewPending = ''; clearTimeout(previewRecWatch);
+            startRecTimer();
+          }
+          previewRecPhase = d.phase || 'recording';
+          if (d.elapsedMs != null) previewRecElapsed = Math.max(0, Number(d.elapsedMs) || 0);
+          if (d.totalMs != null) previewRecTotal = Math.max(0, Number(d.totalMs) || 0);
+        } else if (previewRecording) {
+          previewRecording = false; previewRecPhase = ''; stopRecTimer();
         }
-        previewRecPhase = d.phase || 'recording';
-        if (d.elapsedMs != null) previewRecElapsed = Math.max(0, Number(d.elapsedMs) || 0);
-        if (d.totalMs != null) previewRecTotal = Math.max(0, Number(d.totalMs) || 0);
-      } else if (previewRecording) {
-        previewRecording = false; previewRecPhase = ''; stopRecTimer();
+        if (!d.recording && previewPending === 'start' && !fromPopup) previewPending = '';
       }
-      if (!d.recording && previewPending === 'start') previewPending = '';
     }
     if (d.done === 'record' || d.done === 'screenshot') {
       previewPending = ''; previewRecording = false; previewRecPhase = '';
@@ -592,12 +664,14 @@ window.addEventListener('message', e => {
     return;
   }
   if (d.type === 'fireworks-preview-media' && d.blob) {
+    const wasPopup = fromPopup;
     if (d.kind === 'video') {
       previewRecording = false; previewPending = ''; previewRecPhase = '';
       stopRecTimer(); clearTimeout(previewRecWatch);
     } else {
       previewPending = ''; clearTimeout(previewShotWatch);
     }
+    if (wasPopup) closeRecordPopup();
     updatePreviewTools();
     downloadBlob(d.blob, d.filename || (d.kind === 'video' ? 'fireworks-video.webm' : 'fireworks-shot.png'));
     const dim = d.width && d.height ? '（' + d.width + '×' + d.height + (d.kind === 'video' && d.durationMs ? ' · ' + (d.durationMs / 1000).toFixed(1) + 's' : '') + '）' : '';
@@ -1057,6 +1131,10 @@ document.addEventListener('click', async e => {
     else if (act === 'previewRecord') {
       if (previewPending) return;
       if (previewRecording) return toast('正在录制完整一轮演出（约 ' + fmtRecTime(previewRecTotal) + '），完成后会自动保存');
+      // 局域网 HTTP 管理台里的 HTTPS 预览 iframe 不是安全上下文，没有 WebCodecs（会退化出不可拖动的 fragmented MP4）。
+      // 这时改为同步打开一个顶层 HTTPS 录制小窗：顶层页面是安全上下文，可用 WebCodecs 离线逐帧编码标准 MP4 并回传给管理台保存。
+      const previewCtxInsecure = previewCap ? (previewCap.webcodecs === false || previewCap.secure === false) : !window.isSecureContext;
+      if (previewCtxInsecure) { openPopupRecord(); return; }
       previewPending = 'start'; previewRecElapsed = 0; previewRecTotal = 0; previewRecPhase = ''; updatePreviewTools();
       postPreviewCmd('start-record');
       clearTimeout(previewRecWatch);

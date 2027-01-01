@@ -25,6 +25,14 @@ canvas#scene{position:fixed;inset:0;width:100%;height:100%;display:block;outline
 body.ui-hidden #ui{opacity:0}
 body.ui-hidden #ui *{pointer-events:none!important}
 body.recording-export #ui{opacity:0;transition:none}
+/* 独立高清录制小窗（顶层 HTTPS 页面，安全上下文可用 WebCodecs）底部进度提示，不参与画面捕获 */
+#recPopupTip{display:none}
+body.rec-popup #recPopupTip{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:70;display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 22px 13px;border-radius:16px;width:min(86vw,360px);pointer-events:none;
+  background:linear-gradient(155deg,rgba(10,17,38,.86),rgba(5,8,22,.78));border:1px solid rgba(255,213,138,.26);box-shadow:0 12px 40px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.08);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+body.rec-popup #recPopupTip b{font-size:13px;letter-spacing:.06em;color:#ffe2a8;font-weight:600}
+body.rec-popup #recPopupTip span{font-size:11px;letter-spacing:.03em;color:rgba(235,240,255,.68)}
+body.rec-popup #recPopupTip .bar{width:100%;height:4px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden}
+body.rec-popup #recPopupTip .bar i{display:block;height:100%;width:0;border-radius:4px;background:linear-gradient(90deg,#7fe7ff,#ffd58a);box-shadow:0 0 10px rgba(255,190,100,.8);transition:width .2s linear}
 
 .hdr{position:relative;display:flex;justify-content:space-between;align-items:flex-start;gap:24px}
 .brand .eyebrow{display:flex;align-items:center;gap:12px;font-size:11px;letter-spacing:.42em;color:rgba(255,213,138,.82);font-weight:500;text-transform:uppercase;text-shadow:0 0 18px rgba(255,170,80,.45)}
@@ -191,6 +199,12 @@ html.touch #btnRotate{display:inline-flex}
   <div class="ring"></div>
   <div class="lt">焰火幻城</div>
   <div class="ls">正在点亮夜空 · LIGHTING THE NIGHT SKY</div>
+</div>
+
+<div id="recPopupTip" aria-live="polite">
+  <b id="recPopupTitle">正在准备高清录制…</b>
+  <span id="recPopupSub">请保持此小窗打开，完成后自动保存并关闭</span>
+  <div class="bar"><i id="recPopupBar"></i></div>
 </div>
 
 <script type="module">
@@ -577,6 +591,11 @@ const params = new URLSearchParams(location.search);
 const START_T = parseFloat(params.get('t') || '0') || 0;
 const FREEZE = params.has('freeze');
 if (params.get('ui') === '0') document.body.classList.add('ui-hidden');
+// 导出画幅：管理台独立录制小窗的窗口尺寸不一定是 16:9，用 ar=landscape / portrait 锁定标准横竖屏成片比例
+const EXPORT_AR = params.get('ar') || '';
+// 顶层高清录制小窗：由管理台 window.open 打开的公网 HTTPS 页面，自动跑完整一轮离线录制并把成片回传给管理台
+const AUTO_RECORD = params.get('rec') === '1' && window.parent === window;
+if (AUTO_RECORD) document.body.classList.add('rec-popup');
 
 /* =========================================================================
    1. 渲染器 / 场景 / 相机
@@ -4001,7 +4020,31 @@ window.__CASTLE__ = {
    16. 管理台预览联动：去掉界面 / 高清截图 / 录视频（postMessage）
    ========================================================================= */
 let previewParentOrigin = '*';
-
+// 消息回传对象：① 管理台预览 iframe → window.parent；② 顶层高清录制小窗（?rec=1）→ window.opener（管理台）
+function fwHostWindow() {
+  if (window.parent && window.parent !== window) return window.parent;
+  if (AUTO_RECORD && window.opener && !window.opener.closed) return window.opener;
+  return null;
+}
+function fwHostPost(msg) {
+  const host = fwHostWindow(); if (!host) return false;
+  try { host.postMessage(msg, previewParentOrigin || '*'); return true; } catch (e) { return false; }
+}
+function fwUpdateRecPopupTip() {
+  if (!document.body.classList.contains('rec-popup')) return;
+  const t = document.getElementById('recPopupTitle'), s = document.getElementById('recPopupSub'), bar = document.getElementById('recPopupBar');
+  if (!t) return;
+  const rec = previewRecord;
+  if (!rec) { t.textContent = '正在准备高清录制…'; s.textContent = '请保持此小窗打开，完成后自动保存并关闭'; if (bar) bar.style.width = '0%'; return; }
+  if (rec.phase === 'finalizing') {
+    t.textContent = '正在封装标准 MP4…'; s.textContent = '马上回传给管理台并自动保存'; if (bar) bar.style.width = '100%';
+    return;
+  }
+  const pct = rec.durationSec ? Math.max(0, Math.min(100, Math.round((rec.elapsedMs || 0) / (rec.durationSec * 1000) * 100))) : 0;
+  t.textContent = '正在离线渲染高清视频… ' + pct + '%';
+  s.textContent = '逐帧渲染固定 60fps 标准 MP4，请保持此小窗打开';
+  if (bar) bar.style.width = pct + '%';
+}
 function fwTimeStamp() {
   const d = new Date(), p = n => String(n).padStart(2, '0');
   return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
@@ -4011,7 +4054,6 @@ function fwSetUiHidden(hidden) {
   return document.body.classList.contains('ui-hidden');
 }
 function fwPostState(extra) {
-  if (window.parent === window) return;
   const rec = previewRecord;
   const msg = Object.assign({
     type: 'fireworks-preview-state',
@@ -4020,21 +4062,34 @@ function fwPostState(extra) {
     phase: rec ? (rec.phase || 'recording') : '',
     elapsedMs: rec ? Math.max(0, Math.round(rec.elapsedMs == null ? (performance.now() - rec.t0) : rec.elapsedMs)) : 0,
     totalMs: rec ? Math.round((rec.durationSec || CYCLE) * 1000) : 0,
-    progress: (rec && rec.durationSec) ? clamp((rec.elapsedMs || 0) / (rec.durationSec * 1000), 0, 1) : 0
+    progress: (rec && rec.durationSec) ? clamp((rec.elapsedMs || 0) / (rec.durationSec * 1000), 0, 1) : 0,
+    secureContext: !!window.isSecureContext,
+    webcodecs: (typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined'),
+    popupRecorder: AUTO_RECORD
   }, extra || {});
-  try { window.parent.postMessage(msg, previewParentOrigin || '*'); } catch (e) {}
+  fwHostPost(msg);
+  fwUpdateRecPopupTip();
 }
 function fwPostMedia(kind, blob, filename, width, height, extra) {
-  if (window.parent === window) return;
-  try {
-    window.parent.postMessage(Object.assign({
-      type: 'fireworks-preview-media', kind: kind, blob: blob, filename: filename, width: width, height: height
-    }, extra || {}), previewParentOrigin || '*');
-  } catch (e) {}
+  const msg = Object.assign({
+    type: 'fireworks-preview-media', kind: kind, blob: blob, filename: filename, width: width, height: height
+  }, extra || {});
+  const sent = fwHostPost(msg);
+  // 兜底：若录制小窗的 opener 已被关闭，直接在小窗内触发下载，避免成片丢失
+  if (!sent && AUTO_RECORD && kind === 'video' && blob && blob.size) {
+    try {
+      const url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = filename || 'fireworks-video.mp4'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 8000);
+    } catch (e) {}
+  }
+  return sent;
 }
 // 高清导出尺寸：保持当前预览画幅比例，截图最长边 2560，录视频最长边 1920（横竖屏都按长边算）
 function fwExportSize(maxEdge) {
-  const aspect = VIEW_W / Math.max(1, VIEW_H);
+  let aspect = VIEW_W / Math.max(1, VIEW_H);
+  if (EXPORT_AR === 'portrait') aspect = 9 / 16;
+  else if (EXPORT_AR === 'landscape') aspect = 16 / 9;
   // 常见 16:9 / 9:16 画幅吸附到标准分辨率（避免 iframe 半像素取整成 1438 / 1078 这类奇数感尺寸）
   if (Math.abs(aspect - 16 / 9) < 0.035) {
     if (maxEdge >= 2560) return { w: 2560, h: 1440 };
@@ -4139,6 +4194,16 @@ function fwCleanupRealtime(rec) {
 // 编码参数：quality 模式 + 18Mbps CBR（实时模式下编码器为赶帧率会压低质量、在关键帧处产生清晰度脉冲，
 // 成片回放里周期性的“闪一下/顿一下”就来自这里）；关键帧改为每 4 秒一次且只放在前段高速穿梭期（≤T_FAR-4s），
 // 全景定格/文字展示的慢镜头里不再插入 IDR，避免关键帧带来的清晰度突变。
+// 让出主线程但不受后台标签/小窗的定时器节流影响（MessageChannel 任务不按 setTimeout 那样被钳到 1s）
+function fwNextTask() {
+  return new Promise(resolve => {
+    try {
+      const mc = new MessageChannel();
+      mc.port1.onmessage = () => { try { mc.port1.close(); } catch (e) {} resolve(); };
+      mc.port2.postMessage(0);
+    } catch (e) { setTimeout(resolve, 0); }
+  });
+}
 async function fwPickEncoderConfig(w, h, fps) {
   if (typeof VideoEncoder === 'undefined') return null;
   const codecs = ['avc1.64002a', 'avc1.4d002a', 'avc1.42002a', 'avc1.640028', 'avc1.4d0028'];
@@ -4205,9 +4270,9 @@ async function fwRunOfflineRecord(rec, muxerMod) {
       const nowMs = performance.now();
       if (nowMs - lastPost > 200) { lastPost = nowMs; fwPostState(); }
       if (encoder.encodeQueueSize > 8) {
-        while (encoder.encodeQueueSize > 4 && !encErr) await new Promise(r => setTimeout(r, 0));
+        while (encoder.encodeQueueSize > 4 && !encErr) await fwNextTask();
       }
-      if ((i & 3) === 3) await new Promise(r => setTimeout(r, 0));
+      if ((i & 3) === 3) await fwNextTask();
     }
     rec.phase = 'finalizing'; rec.elapsedMs = Math.round(rec.durationSec * 1000);
     fwPostState();
@@ -4269,33 +4334,40 @@ function fwStartRealtimeAutoRecord(rec) {
 }
 async function fwStartRecord() {
   if (previewRecord || previewExport) return;
+  const hasCodecs = (typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined');
+  // WebCodecs 只在安全上下文可用：管理台是局域网 HTTP 地址时，里面的 HTTPS 预览 iframe 会继承“非安全”状态，没有 VideoEncoder。
+  // 此时不再悄悄降级到 MediaRecorder（那是 fragmented MP4，没有总时长/索引，播放器显示 00:00 且不能拖动剪辑），而是明确报错并交给管理台打开顶层 HTTPS 录制小窗。
+  if (!window.isSecureContext || !hasCodecs) {
+    const msg = (window.parent !== window)
+      ? '当前管理台是 HTTP 明文地址，预览内无法离线编码标准 MP4；请刷新管理台后重新点“录视频”，会自动打开独立高清录制小窗'
+      : '当前页面不是安全上下文（需 HTTPS 或 localhost），无法离线编码标准 MP4';
+    fwPostState({ error: msg, needsSecureTopLevel: true });
+    return;
+  }
   const sz = fwExportSize(1920);
   const rec = { mode: 'pending', phase: 'starting', t0: performance.now(), durationSec: CYCLE, elapsedMs: 0, size: sz, fps: 60, chunks: [] };
   previewRecord = rec;
   fwPostState();
   let muxerMod = null;
-  if (typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined') {
-    try { muxerMod = await import('./vendor/mp4-muxer.js'); } catch (e) { muxerMod = null; }
-  }
+  try { muxerMod = await import('./vendor/mp4-muxer.js'); } catch (e) { muxerMod = null; }
   if (previewRecord !== rec) return;
-  if (muxerMod) {
-    try {
-      const handled = await fwRunOfflineRecord(rec, muxerMod);
-      if (handled) return;
-    } catch (e) {
-      try { fwCleanupExport(rec); } catch (e2) {}
-      if (previewRecord === rec) previewRecord = null;
-      fwPostState({ error: '录制失败：' + (e && e.message ? e.message : String(e)) });
-      return;
-    }
-  }
-  if (previewRecord !== rec) return;
-  if (!window.MediaRecorder || !canvas.captureStream) {
+  if (!muxerMod || !muxerMod.Muxer || !muxerMod.ArrayBufferTarget) {
     previewRecord = null;
-    fwPostState({ error: '当前浏览器不支持网页录制，请使用新版 Chrome / Edge' });
+    fwPostState({ error: '标准 MP4 封装模块（mp4-muxer）加载失败，请检查网络后重试；不会再降级为不可拖动剪辑的实时录制' });
     return;
   }
-  fwStartRealtimeAutoRecord(rec);
+  try {
+    const handled = await fwRunOfflineRecord(rec, muxerMod);
+    if (handled) return;
+  } catch (e) {
+    try { fwCleanupExport(rec); } catch (e2) {}
+    if (previewRecord === rec) previewRecord = null;
+    fwPostState({ error: '录制失败：' + (e && e.message ? e.message : String(e)) });
+    return;
+  }
+  if (previewRecord !== rec) return;
+  previewRecord = null;
+  fwPostState({ error: '当前浏览器 / 显卡不支持离线 H.264 编码，无法生成可拖动剪辑的标准 MP4；请更新 Chrome / Edge 或显卡驱动后重试' });
 }
 function fwStopRecord() {
   const rec = previewRecord;
@@ -4340,6 +4412,28 @@ window.addEventListener('message', e => {
   fwPostState();
 });
 if (window.parent !== window) setTimeout(() => fwPostState(), 80);
+
+// 顶层高清录制小窗（?rec=1）：页面加载完成后自动录制完整一轮；成片通过 postMessage 回传给管理台保存
+function fwAutoStartRecorder() {
+  if (!AUTO_RECORD || window.parent !== window) return;
+  try { document.title = '高清录制 · 焰火幻城'; } catch (e) {}
+  const go = () => {
+    if (previewRecord || previewExport) return;
+    try { fwPostState(); } catch (e) {}
+    setTimeout(() => {
+      if (previewRecord || previewExport) return;
+      try {
+        Promise.resolve(fwStartRecord()).catch(e => fwPostState({ error: '录制启动失败：' + (e && e.message ? e.message : String(e)) }));
+      } catch (e) {
+        fwPostState({ error: '录制启动失败：' + (e && e.message ? e.message : String(e)) });
+      }
+    }, 700);
+  };
+  // 等页面 load + 场景首帧就绪后再开始，避免占满主线程时启动录制
+  if (document.readyState === 'complete') setTimeout(go, 600);
+  else window.addEventListener('load', () => setTimeout(go, 600), { once: true });
+}
+fwAutoStartRecorder();
 </script>
 </body>
 </html>
