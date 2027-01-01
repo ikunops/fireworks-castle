@@ -1,5 +1,13 @@
 {
   "schema": 1,
+  "camera": {
+    "mode": "forwardTurn"
+  },
+  "moon": {
+    "autoAvoid": true,
+    "x": -430,
+    "y": 468
+  },
   "text": {
     "enabled": true,
     "lines": [

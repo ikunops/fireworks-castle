@@ -223,6 +223,14 @@ function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; le
 /* ===== 可配置参数：独立管理台发布的 fireworks-config.json（读不到则用内置默认，保证离线可用） ===== */
 const FW_DEFAULT_CONFIG = {
   "schema": 1,
+  "camera": {
+    "mode": "forwardTurn"
+  },
+  "moon": {
+    "autoAvoid": true,
+    "x": -430,
+    "y": 468
+  },
   "text": {
     "enabled": true,
     "lines": [
@@ -514,6 +522,17 @@ const TEXT_VOLLEY_SPAN = 0.9;
 const TEXT_LINE_GAP = 0.46;
 const TEXT_LIFE_CUSTOM = 8.4;
 const TEXT_LIFE_VOLLEY = 12.0;
+// 运镜预设（与 console/admin.html、console/server.py 保持一致）；默认 forwardTurn：只向前飞，远端压坡调头回望全景
+const CAMERA_MODES = ['forwardTurn', 'pullback', 'lowFlyUp', 'spiral', 'dive'];
+function fwCamMode(v) {
+  var s = String(v == null ? '' : v).trim();
+  if (s === 'pullBack' || s === 'orbitBack' || s === 'retreat') s = 'pullback';
+  return CAMERA_MODES.indexOf(s) >= 0 ? s : 'forwardTurn';
+}
+function fwClampNum(v, def, lo, hi) {
+  var n = Number(v); if (!isFinite(n)) n = def;
+  return Math.max(lo, Math.min(hi, n));
+}
 function fwLineMode(ln) {
   var s = String((ln && ln.mode) || '').toLowerCase();
   return (s === 'custom' || s === 'sequence' || s === 'manual' || s === 'free' || s === '逐字' || s === '逐字自调' || s === '自调') ? 'custom' : 'volley';
@@ -578,6 +597,12 @@ function fwNormLine(ln, i) {
 function fwNormConfig(raw) {
   var C = fwClone(FW_DEFAULT_CONFIG);
   if (!fwIsObj(raw)) return C;
+  C.camera = fwMergeDeep(FW_DEFAULT_CONFIG.camera, fwIsObj(raw.camera) ? raw.camera : {});
+  C.camera.mode = fwCamMode(C.camera.mode);
+  C.moon = fwMergeDeep(FW_DEFAULT_CONFIG.moon, fwIsObj(raw.moon) ? raw.moon : {});
+  C.moon.autoAvoid = !!C.moon.autoAvoid;
+  C.moon.x = fwClampNum(C.moon.x, FW_DEFAULT_CONFIG.moon.x, -520, 520);
+  C.moon.y = fwClampNum(C.moon.y, FW_DEFAULT_CONFIG.moon.y, 220, 680);
   if (fwIsObj(raw.text)) {
     if (typeof raw.text.enabled === 'boolean') C.text.enabled = raw.text.enabled;
     if (Array.isArray(raw.text.lines) && raw.text.lines.length) {
@@ -2504,20 +2529,65 @@ for (const [x, y, z, inten] of [[0, 8.5, 23.5, 100], [-2.6, 7, 34, 52], [2.6, 7,
 /* =========================================================================
    9. FPV 飞行轨迹
    ========================================================================= */
-// 闭合航线（设计坐标，构造时统一 ×WS）：
-// 高空俯冲 → 贴水掠过栈桥 → 门前横切 → 绕左翼爬升 → 一头扎进城堡背后的高空烟花海，从高空掠过城堡上空 → 绕右翼俯冲回到起点
-const PATH_POINTS_RAW = [
-  [42, 46, 118], [34, 36, 102], [21, 23, 86], [11, 12, 69], [8, 6.2, 55], [-16, 9.0, 45], [-30, 11.5, 37],
-  [-46, 18, 23], [-49, 31, 4], [-44, 46, -22], [-28, 64, -46], [2, 77, -55], [30, 71, -45],
-  [45, 57, -18], [49, 43, 8], [46, 35, 30], [34, 39, 53], [24, 47, 77], [37, 53, 104], [48, 50, 120]
-];
-const PATH_POINTS = PATH_POINTS_RAW.map(p => [p[0] * WS, p[1] * WS, p[2] * WS]);
-const PATH_DURATION = 15.6;                     // 一圈 15.6s（≈40+ m/s，约 150 km/h 的穿越机速度）
+// 5 种运镜预设：统一设计坐标（构造时 ×WS）与统一时间轴；每条航线都在 WEAVE_DUR 内飞完，再由 PULL_DUR 过渡到同一个全景机位。
+// forwardTurn = 只向前飞：从城堡上空一路向湖面远端穿云，随后压坡 180° 调头回望城堡；
+// pullback    = 原版环绕穿梭 + 倒退拉远（保留旧版闭环航线）；
+// lowFlyUp    = 先贴水掠桥低飞，再沿城堡一侧拉起冲天；
+// spiral      = 绕塔螺旋盘升，高空甩出到远端；
+// dive        = 从极高夜空俯冲穿云下探，掠过湖面后拉升到远端再调头。
+function buildSpiralPoints() {
+  const out = [];
+  const N = 15;
+  for (let i = 0; i <= N; i++) {
+    const t = i / N, ang = -Math.PI * 0.55 + t * Math.PI * 2 * 1.06;
+    const r = 50 + 20 * t, y = 9 + 76 * t + 2.5 * Math.sin(t * Math.PI * 2);
+    out.push([Math.sin(ang) * r, y, Math.cos(ang) * r]);
+  }
+  out.push([-58, 84, 70], [-34, 84, 96], [0, 76, 124], [18, 66, 150], [10, 56, 178]);
+  return out;
+}
+const CAMERA_PRESETS = {
+  forwardTurn: {
+    label: '前行穿云 · 调头回望', closed: false, turnStyle: 'turn', turnDir: 1, bank: 0.46,
+    // 从城堡北侧高空一路向前飞：沿左翼外侧掠过（不穿塔尖）→ 横切到右前方湖面 → 远端压坡调头正对城堡
+    points: () => [[-34, 84, -150], [-58, 80, -92], [-72, 72, -34], [-68, 68, 24], [-48, 66, 62], [-16, 76, 88], [18, 84, 116], [46, 80, 142], [36, 68, 162], [48, 56, 184]]
+  },
+  pullback: {
+    label: '环绕穿梭 · 倒退拉远', closed: true, legacyPull: true, legacyLook: true,
+    points: () => [
+      [42, 46, 118], [34, 36, 102], [21, 23, 86], [11, 12, 69], [8, 6.2, 55], [-16, 9.0, 45], [-30, 11.5, 37],
+      [-46, 18, 23], [-49, 31, 4], [-44, 46, -22], [-28, 64, -46], [2, 77, -55], [30, 71, -45],
+      [45, 57, -18], [49, 43, 8], [46, 35, 30], [34, 39, 53], [24, 47, 77], [37, 53, 104], [48, 50, 120]
+    ]
+  },
+  lowFlyUp: {
+    label: '贴水掠桥 · 跃升冲天', closed: false, turnStyle: 'turn', turnDir: 1, bank: 0.42,
+    points: () => [
+      [48, 4.2, 118], [36, 3.6, 98], [20, 4.4, 80], [4, 5.6, 62], [-20, 7.5, 50], [-40, 16, 40],
+      [-48, 46, 28], [-48, 86, 24], [-22, 104, 16], [16, 102, 28], [26, 86, 62], [12, 72, 108],
+      [18, 64, 136], [16, 58, 160], [8, 55, 180]
+    ]
+  },
+  spiral: {
+    label: '绕塔螺旋 · 盘升回望', closed: false, turnStyle: 'turn', turnDir: -1, bank: 0.40,
+    points: buildSpiralPoints
+  },
+  dive: {
+    label: '高空俯冲 · 穿云下探', closed: false, turnStyle: 'turn', turnDir: 1, bank: 0.44,
+    points: () => [
+      [8, 158, -150], [10, 134, -92], [4, 108, -38], [0, 104, 2], [10, 78, 42], [26, 40, 84],
+      [40, 24, 118], [28, 38, 146], [14, 54, 166], [10, 55, 180]
+    ]
+  }
+};
+const CAMERA_MODE = fwCamMode(CFG.camera && CFG.camera.mode);
+const ACTIVE_CAMERA = CAMERA_PRESETS[CAMERA_MODE] || CAMERA_PRESETS.forwardTurn;
+const PATH_DURATION = 15.6;                     // 一圈 15.6s（按航线弧长匀速采样，速度约 25~50 m/s 的穿越机手感）
 const FOCUS = new THREE.Vector3(0, 37 * WS, 4 * WS);   // 云台凝视点：城堡正面中上部
 
-/* —— 一次完整演出的时间轴（秒，按整轮循环）：穿越 → 拉远 → 全景 & “2027” —— */
+/* —— 一次完整演出的时间轴（秒，按整轮循环）：穿越 → 拉远/调头 → 全景 & “2027” —— */
 const WEAVE_DUR = PATH_DURATION;                // 贴着城堡与烟花穿梭
-const PULL_DUR = 4.6;                           // 从穿越机视角平滑拉远到全景机位（留足缓冲，速度、转速都从穿越末段自然衰减到 0）
+const PULL_DUR = 4.6;                           // 从穿越机视角平滑过渡到全景机位（留足缓冲，速度、转速都从穿越末段自然衰减到 0）
 const HOLD_DUR = 12.8;                          // 全景：焰火齐放 + 文字点亮（每个字依次炸开后要留够读完 + 自然淡出的时间）
 const T_FAR = WEAVE_DUR + PULL_DUR;             // 到达全景机位的时刻
 let CYCLE = T_FAR + HOLD_DUR;                   // 一轮演出的总时长（可随文字行数/时长自动延长）
@@ -2525,53 +2595,78 @@ const FAR_POS = new THREE.Vector3(0, 64, 266);  // 全景机位（再拉远一�
 const FAR_TGT = new THREE.Vector3(0, 84, 0);    // 全景凝视点
 const FAR_FOV = 52;
 
-const pathCurve = new THREE.CatmullRomCurve3(PATH_POINTS.map(p => new THREE.Vector3(...p)), true, 'centripetal', 0.5);
-const PATH_LEN = pathCurve.getLength();
-const NS = 1800;
-const P_POS = [], P_TAN = [], P_FWD = [], P_RAWROLL = [], P_ROLL = [];
+let pathCurve, PATH_LEN = 0, PATH_SAMPLES = 0, pathClosed = !!ACTIVE_CAMERA.closed;
+let P_POS = [], P_TAN = [], P_FWD = [], P_RAWROLL = [], P_ROLL = [];
 {
-  const ds = PATH_LEN / NS, vAvg = PATH_LEN / PATH_DURATION;
+  const preset = ACTIVE_CAMERA;
+  const ptsW = preset.points().map(p => new THREE.Vector3(p[0] * WS, p[1] * WS, p[2] * WS));
+  pathCurve = new THREE.CatmullRomCurve3(ptsW, pathClosed, 'centripetal', 0.5);
+  PATH_LEN = pathCurve.getLength();
+  PATH_SAMPLES = pathClosed ? 1800 : 1801;
+  const n = PATH_SAMPLES, ds = PATH_LEN / Math.max(1, n - (pathClosed ? 0 : 1)), vAvg = PATH_LEN / PATH_DURATION;
   // 1) 原始位置 / 速度切线 / 凝视混合方向
-  for (let i = 0; i < NS; i++) {
-    const u = i / NS;
+  for (let i = 0; i < n; i++) {
+    const u = pathClosed ? i / n : i / (n - 1);
     const p = pathCurve.getPointAt(u), t = pathCurve.getTangentAt(u).normalize();
     P_POS.push(p); P_TAN.push(t);
-    // 高空烟花段：云台不再死盯城堡，而是顺着航线望向天空深处、微微上扬，让镜头迎面扎进烟花的爆心
-    const wSky = smoothstep(46, 62, p.y / WS);
-    const ahead = p.clone().addScaledVector(t, 36 * WS); ahead.y += 12 * WS;
-    const focus = FOCUS.clone().lerp(ahead, wSky);
-    const toF = focus.sub(p).normalize();
-    const c = t.dot(toF);
-    // 始终保留 42% 的“凝视权重”，让云台像真 FPV 飞手一样把城堡压在画面中心附近；其余按偏离角逐渐加码
-    const s = clamp(0.42 + 0.5 * clamp((0.8 - c) / 1.4, 0, 1), 0, 0.94) * (1 - 0.35 * wSky);
-    P_FWD.push(t.clone().multiplyScalar(1 - s).addScaledVector(toF, s).normalize());
+    let fwd;
+    if (preset.legacyLook) {
+      // 原版：高空段顺着航线望向天空深处，其余保留 42% 的凝视权重把城堡压在画面中心附近
+      const wSky = smoothstep(46, 62, p.y / WS);
+      const ahead = p.clone().addScaledVector(t, 36 * WS); ahead.y += 12 * WS;
+      const focus = FOCUS.clone().lerp(ahead, wSky);
+      const toF = focus.sub(p).normalize();
+      const c = t.dot(toF);
+      const s = clamp(0.42 + 0.5 * clamp((0.8 - c) / 1.4, 0, 1), 0, 0.94) * (1 - 0.35 * wSky);
+      fwd = t.clone().multiplyScalar(1 - s).addScaledVector(toF, s);
+    } else {
+      // 新运镜：默认沿航线向前望；绕塔/掠桥/俯冲段按权重把视线轻轻带向城堡，出航后交还给前方天空
+      let wFocus = 0;
+      if (preset === CAMERA_PRESETS.spiral) wFocus = 0.62 * (1 - smoothstep(0.72, 0.93, u));
+      else if (preset === CAMERA_PRESETS.lowFlyUp) wFocus = 0.60 * (1 - smoothstep(0.66, 0.94, u));
+      else if (preset === CAMERA_PRESETS.forwardTurn) wFocus = 0.42 * (1 - smoothstep(0.52, 0.86, u));
+      else if (preset === CAMERA_PRESETS.dive) wFocus = 0.20 * (1 - smoothstep(0.35, 0.76, u));
+      const toF = FOCUS.clone().sub(p).normalize();
+      fwd = t.clone().multiplyScalar(1 - wFocus).addScaledVector(toF, wFocus);
+    }
+    P_FWD.push(fwd.normalize());
   }
-  // 2) 反复做环形滑动平均，把云台转向磨得像三轴增稳云台一样顺滑（消除“一抖一抖”的感觉）
+  // 2) 反复做滑动平均，把云台转向磨得像三轴增稳云台一样顺滑（闭环绕回，开环在端点夹住）
   const tmp = P_FWD.map(v => v.clone());
+  const idxOf = (i) => pathClosed ? ((i % n) + n) % n : clamp(i, 0, n - 1);
   for (let pass = 0; pass < 4; pass++) {
     const winF = 22, src = tmp.map(v => v.clone());
-    for (let i = 0; i < NS; i++) {
+    for (let i = 0; i < n; i++) {
       const acc = new THREE.Vector3();
-      for (let k = -winF; k <= winF; k++) acc.add(src[(i + k + NS) % NS]);
+      for (let k = -winF; k <= winF; k++) acc.add(src[idxOf(i + k)]);
       tmp[i].copy(acc).normalize();
     }
   }
-  for (let i = 0; i < NS; i++) P_FWD[i].copy(tmp[i]);
+  for (let i = 0; i < n; i++) P_FWD[i].copy(tmp[i]);
   // 3) 由镜头偏航变化率计算侧倾（压弯）
-  for (let i = 0; i < NS; i++) {
-    const t0 = P_FWD[i], t1 = P_FWD[(i + 1) % NS];
+  for (let i = 0; i < n; i++) {
+    const i1 = pathClosed ? (i + 1) % n : Math.min(n - 1, i + 1);
+    const i0 = pathClosed ? i : Math.max(0, i1 - 1);
+    const t0 = P_FWD[i0], t1 = P_FWD[i1];
     let a0 = Math.atan2(t0.x, -t0.z), a1 = Math.atan2(t1.x, -t1.z);
     let d = a1 - a0; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU;
-    const latAcc = (d / ds) * vAvg * vAvg;
+    if (!isFinite(d)) d = 0;
+    const latAcc = (d / Math.max(ds, 1e-4)) * vAvg * vAvg;
     P_RAWROLL[i] = clamp(Math.atan2(latAcc, 9.8) * 0.33, -0.40, 0.40);
   }
   const win = 46;
-  for (let i = 0; i < NS; i++) { let s = 0; for (let k = -win; k <= win; k++) s += P_RAWROLL[(i + k + NS) % NS]; P_ROLL.push(s / (win * 2 + 1)); }
+  for (let i = 0; i < n; i++) { let s = 0; for (let k = -win; k <= win; k++) s += P_RAWROLL[idxOf(i + k)]; P_ROLL.push(s / (win * 2 + 1)); }
 }
 const _sp = { pos: new THREE.Vector3(), tan: new THREE.Vector3(), fwd: new THREE.Vector3(), roll: 0 };
 function samplePath(tAbs) {
-  let tm = ((tAbs % PATH_DURATION) + PATH_DURATION) % PATH_DURATION;
-  const f = tm / PATH_DURATION * NS, i0 = Math.floor(f) % NS, i1 = (i0 + 1) % NS, k = f - Math.floor(f);
+  let f, i0, i1, k;
+  if (pathClosed) {
+    const tm = ((tAbs % PATH_DURATION) + PATH_DURATION) % PATH_DURATION;
+    f = tm / PATH_DURATION * PATH_SAMPLES; i0 = Math.floor(f) % PATH_SAMPLES; i1 = (i0 + 1) % PATH_SAMPLES; k = f - Math.floor(f);
+  } else {
+    const tm = clamp(tAbs, 0, PATH_DURATION);
+    f = tm / PATH_DURATION * (PATH_SAMPLES - 1); i0 = Math.floor(f); i1 = Math.min(PATH_SAMPLES - 1, i0 + 1); k = f - i0;
+  }
   _sp.pos.lerpVectors(P_POS[i0], P_POS[i1], k);
   _sp.tan.lerpVectors(P_TAN[i0], P_TAN[i1], k).normalize();
   _sp.fwd.lerpVectors(P_FWD[i0], P_FWD[i1], k).normalize();
@@ -3752,6 +3847,7 @@ computeFPVTransform(WEAVE_DUR, _PULL_P0, _PULL_Q0, null, null, false);
 const PULL_TANGENT = new THREE.Vector3();         // u 空间起点切线 = 穿越末速度 × PULL_DUR（满动量衔接，位置速度连续）
 let PULL_ALPHA = 0;                               // 云台转角缓动的初斜率（对齐穿越末角速度，且方向一致时才接管）
 let PULL_SPIN_P = 0;                              // 云台单调缓动指数（θ=1-(1-u)^p：角速度从末段角速度一路衰减到 0，绝不回摆、不夹停）
+let PULL_TURN_Y0 = 0, PULL_TURN_DY = 0, PULL_TURN_P0 = 0, PULL_TURN_P1 = 0, PULL_TURN_Z0 = 0, PULL_TURN_BANK = 0;
 let farFovDyn = FAR_FOV, viewNarrow = 0;
 {
   const eps = 1e-3;
@@ -3759,9 +3855,16 @@ let farFovDyn = FAR_FOV, viewNarrow = 0;
   computeFPVTransform(WEAVE_DUR - eps, a, qa, null, null, false);
   PULL_TANGENT.copy(_PULL_P0).sub(a).divideScalar(eps).multiplyScalar(PULL_DUR);
 }
+const PULL_TANGENT_FULL = PULL_TANGENT.clone();
 function recomputePullParams() {
   _m4.lookAt(FAR_POS, FAR_TGT, UP);
   FAR_QUAT.setFromRotationMatrix(_m4);
+  // 保留穿越末速做五次 Hermite 滑出（位置一阶连续，不会在 WEAVE_DUR 处突然刹车）；各预设终点都已留出自然减速的余量
+  PULL_TANGENT.copy(PULL_TANGENT_FULL);
+  if (!ACTIVE_CAMERA.legacyPull) {
+    const rawLen = PULL_TANGENT.length();
+    if (rawLen > 250) PULL_TANGENT.setLength(250);   // 极端高速兜底，避免远景机位附近甩出过大的回环
+  }
   const eps = 1e-3;
   const a = new THREE.Vector3(), qa = new THREE.Quaternion();
   computeFPVTransform(WEAVE_DUR - eps, a, qa, null, null, false);
@@ -3775,6 +3878,17 @@ function recomputePullParams() {
   // 云台在拉远才走到 30% 就突然“定格”，剩下 3 秒只剩平移与变焦，观感就是“退到远处顿一下”。
   // 改用单调幂缓动 θ=1-(1-u)^p：θ'(0)=p 对齐末段角速度、θ'(1)=0、θ''(1)=0，全程单调、不回摆、不夹停。
   PULL_SPIN_P = (sameWay && PULL_ALPHA >= 1.2) ? clamp(PULL_ALPHA, 1.6, 5.5) : 0;
+  // 新运镜（只往前飞/调头回望等）：用显式 YXZ 欧拉角走完压坡调头，避免起点朝向与终点接近反平行时四元数 slerp 轴乱翻
+  if (!ACTIVE_CAMERA.legacyPull) {
+    _euler.setFromQuaternion(_PULL_Q0, 'YXZ');
+    PULL_TURN_Y0 = _euler.y; PULL_TURN_P0 = _euler.x; PULL_TURN_Z0 = _euler.z;
+    _euler.setFromQuaternion(FAR_QUAT, 'YXZ');
+    let dy = _euler.y - PULL_TURN_Y0;
+    while (dy > Math.PI) dy -= TAU; while (dy < -Math.PI) dy += TAU;
+    // 起点顺航线朝湖面外侧(+z)、终点朝城堡(-z)：正好相差 180° 时按预设方向明确压坡调头，不让四元数自己猜近路
+    if (Math.abs(Math.abs(dy) - Math.PI) < 0.22) dy = (ACTIVE_CAMERA.turnDir || 1) * Math.PI;
+    PULL_TURN_DY = dy; PULL_TURN_P1 = _euler.x; PULL_TURN_BANK = ACTIVE_CAMERA.bank || 0.42;
+  }
 }
 // 全景定格阶段文字左右安全区（NDC，1=画面边缘）：0.86 表示两侧各留约 7% 以上余量，不会出现首尾字贴边/裁切
 const TEXT_FIT_SAFE_X = 0.86;
@@ -3803,6 +3917,70 @@ function holdTextFitTan(aspect) {
 // 屏幕宽高比自适应：横屏/桌面保持原构图；竖屏（手机）把全景机位略后撤、FOV 略放宽、2027 横向收紧，
 // 让四个数字完整落在画幅内（浏览器不允许无手势自动旋屏，所以用构图自适应解决，而不是指望用户手动横屏）
 // 另外按当前最宽文字行自适应全景 FOV，修复长行文字（如 13 字 560 宽）在 1480×900 等较窄横屏里首尾字贴边的问题。
+// 月亮自动避让文字：只移动月亮 Sprite/月晕的世界位置（x/y，z 固定 -640），月光方向光保持独立不跟着乱转。
+// 默认以管理台的 x/y 为“倾向位置”，在最终全景机位（含近景推近与左右微摆时的文字投影并集）里找离倾向位置最近、且月盘不压字的空位。
+const MOON_Z = -640;
+const MOON_SPRITE_HALF = 168 * 0.5 * (236 / 512);   // 月盘实际可见半径（moonTex 中月盘半径占贴图 118/512）
+const _moonV = new THREE.Vector3(), _moonV2 = new THREE.Vector3();
+function moonTextUnionRect() {
+  _fitCam.fov = farFovDyn; _fitCam.aspect = VIEW_W / Math.max(1, VIEW_H);
+  _fitCam.up.set(0, 1, 0);
+  const grow = Math.max(0, FWC.clearance.grow == null ? 1 : FWC.clearance.grow);
+  const boxes = TL.map(L => ({
+    x: (L.cfg.x || 0) + L.dx, y: L.cfg.y, z: L.cfg.z,
+    hw: (L.layoutW == null ? L.cfg.width : L.layoutW) * 0.5 * L.sx + (L.cfg.padX == null ? 5 : L.cfg.padX) * grow,
+    hh: L.cfg.height * 0.5 + (L.cfg.padY == null ? 5 : L.cfg.padY) * grow,
+  }));
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  // 全景定格段相机在“原始机位 ↔ 推近 7 / 上移 3.4 / 左右微摆 1.8”之间；取这些极端机位的并集，保证整段停留都不压字
+  const poses = [[FAR_POS.x, FAR_POS.y, FAR_POS.z], [FAR_POS.x - 1.8, FAR_POS.y + 3.4, FAR_POS.z - 7], [FAR_POS.x + 1.8, FAR_POS.y + 3.4, FAR_POS.z - 7]];
+  for (const pose of poses) {
+    _fitCam.position.set(pose[0], pose[1], pose[2]); _fitCam.lookAt(FAR_TGT);
+    _fitCam.updateProjectionMatrix(); _fitCam.updateMatrixWorld(true);
+    for (const b of boxes) for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      _moonV.set(b.x + sx * b.hw, b.y + sy * b.hh, b.z).project(_fitCam);
+      x0 = Math.min(x0, _moonV.x); x1 = Math.max(x1, _moonV.x); y0 = Math.min(y0, _moonV.y); y1 = Math.max(y1, _moonV.y);
+    }
+  }
+  return { x0, x1, y0, y1 };
+}
+function applyMoonPlacement() {
+  const m = CFG.moon || (CFG.moon = { autoAvoid: true, x: -430, y: 468 });
+  const prefX = fwClampNum(m.x, -430, -520, 520), prefY = fwClampNum(m.y, 468, 220, 680);
+  if (!m.autoAvoid) {
+    moon.position.set(prefX, prefY, MOON_Z); moonHalo.position.copy(moon.position);
+    moon.userData.autoPos = null;
+    return;
+  }
+  _fitCam.fov = farFovDyn; _fitCam.aspect = VIEW_W / Math.max(1, VIEW_H);
+  _fitCam.position.copy(FAR_POS); _fitCam.up.set(0, 1, 0); _fitCam.lookAt(FAR_TGT);
+  _fitCam.updateProjectionMatrix(); _fitCam.updateMatrixWorld(true);
+  const rect = moonTextUnionRect(), tanV = Math.tan(farFovDyn * Math.PI / 360), aspect = Math.max(0.2, VIEW_W / Math.max(1, VIEW_H));
+  const xs = [prefX], ys = [prefY];
+  for (let x = -700; x <= 700; x += 40) xs.push(x);
+  for (let y = 270; y <= 720; y += 30) ys.push(y);
+  let best = null;
+  for (const cx of xs) for (const cy of ys) {
+    if (cx * cx + cy * cy + MOON_Z * MOON_Z > 992 * 992) continue;    // 留在天空穹顶半径以内
+    _moonV.set(cx, cy, MOON_Z).project(_fitCam);
+    if (!isFinite(_moonV.x) || !isFinite(_moonV.y)) continue;
+    const dist = Math.hypot(cx - FAR_POS.x, cy - FAR_POS.y, MOON_Z - FAR_POS.z);
+    const ry = MOON_SPRITE_HALF / Math.max(1, dist * tanV), rx = ry / aspect;
+    const pad = 0.045;                                                 // 月盘外再留一点呼吸边，避免贴着字沿
+    const l = _moonV.x - rx - pad, r = _moonV.x + rx + pad, b = _moonV.y - ry - pad, t = _moonV.y + ry + pad;
+    const ox = Math.max(0, Math.min(r, rect.x1) - Math.max(l, rect.x0));
+    const oy = Math.max(0, Math.min(t, rect.y1) - Math.max(b, rect.y0));
+    const overlap = (ox * oy) / Math.max(1e-6, 4 * rx * ry);          // 0=完全不压字；越大压得越多
+    // 尽量完整留在画幅内（尤其别沉到地平线以下）；实在放不下才允许边角轻微出画
+    const off = Math.max(0, -0.98 - l) + Math.max(0, r - 0.98) + Math.max(0, t - 0.98) + Math.max(0, 0.02 - b);
+    const prefDist = Math.hypot(cx - prefX, (cy - prefY) * 1.15) / 520;
+    const score = overlap * 1e7 + off * off * 300 + prefDist * 0.55;
+    if (!best || score < best.score) best = { x: cx, y: cy, score, overlap, off };
+  }
+  if (!best) best = { x: prefX, y: prefY };
+  moon.position.set(best.x, best.y, MOON_Z); moonHalo.position.copy(moon.position);
+  moon.userData.autoPos = { x: best.x, y: best.y, overlap: best.overlap || 0 };
+}
 function applyViewFit() {
   const aspect = VIEW_W / Math.max(1, VIEW_H);
   viewNarrow = clamp((1.1 - aspect) / (1.1 - 0.55), 0, 1);
@@ -3850,6 +4028,7 @@ function applyViewFit() {
       }
     }
   }
+  applyMoonPlacement();     // 最终全景 FOV / 文字行尺度确定后再算月亮位置，保证自动避让依据的是最新构图
 }
 applyViewFit();
 
@@ -3921,9 +4100,19 @@ function advanceAndRender(dt, opts) {
         _PULL_P0.x * h00 + PULL_TANGENT.x * h10 + FAR_POS.x * h01,
         _PULL_P0.y * h00 + PULL_TANGENT.y * h10 + FAR_POS.y * h01,
         _PULL_P0.z * h00 + PULL_TANGENT.z * h10 + FAR_POS.z * h01);
-      // 云台：单调幂缓动 θ(u)=1-(1-u)^p（p 对齐穿越末段角速度；方向不一致时退回五次缓动 h01）
-      const th = PULL_SPIN_P > 0 ? 1 - Math.pow(1 - u, PULL_SPIN_P) : h01;
-      camera.quaternion.copy(_PULL_Q0).slerp(FAR_QUAT, th);
+      // 云台：原版沿用单调幂缓动 θ(u)=1-(1-u)^p；新运镜走显式压坡调头（含 180° 回望与侧倾），末尾精确落回 FAR_QUAT
+      if (ACTIVE_CAMERA.legacyPull) {
+        const th = PULL_SPIN_P > 0 ? 1 - Math.pow(1 - u, PULL_SPIN_P) : h01;
+        camera.quaternion.copy(_PULL_Q0).slerp(FAR_QUAT, th);
+      } else {
+        const bankSign = (PULL_TURN_DY >= 0 ? 1 : -1);
+        _euler.set(
+          lerp(PULL_TURN_P0, PULL_TURN_P1, h01),
+          PULL_TURN_Y0 + PULL_TURN_DY * h01,
+          PULL_TURN_Z0 * (1 - h01) + bankSign * PULL_TURN_BANK * Math.sin(Math.PI * h01),
+          'YXZ');
+        camera.quaternion.setFromEuler(_euler);
+      }
       // 鼠标偏移在拉远开头 0.35s 内平滑淡出，避免穿越→拉远切换那一下云台硬切
       const mo = 1 - smoothstep(0, 0.35, u);
       if (mo > 0.0005 && (Math.abs(mx) + Math.abs(my)) > 0.0005) {
