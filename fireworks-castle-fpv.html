@@ -691,10 +691,26 @@ const canvas = document.getElementById('scene');
 // 视口逻辑宽高：正常 = 窗口宽高；伪横屏（rot90，手机物理竖屏时整页旋转 90° 播放）则宽高互换
 const isTouchDevice = (navigator.maxTouchPoints || 0) > 0 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
 if (isTouchDevice) document.documentElement.classList.add('touch');
+// 手机/平板档判定：带触屏的 Windows 笔记本（maxTouchPoints>0 但指针是细指针、UA 是桌面）仍按桌面高档跑
+const IS_MOBILE_DEVICE = isTouchDevice && ((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(navigator.userAgent || ''));
+/* —— 画质预算档「省着花」：手机/平板走省电中档，桌面高档；实时掉帧再由自适应分辨率兜底 —— */
+const QLT = {
+  tier: IS_MOBILE_DEVICE ? 'mobile' : 'desktop',
+  dprCap: IS_MOBILE_DEVICE ? 1.25 : 1.5,      // 内部分辨率上限（原 1.5 → 手机 1.25）
+  bloomScale: IS_MOBILE_DEVICE ? 0.5 : 1.0,   // 手机 Bloom 半分辨率（填充降到 1/4）
+  reflectW: IS_MOBILE_DEVICE ? 1024 : 1536,   // 水面反射贴图（原 1536×768 / 2048×1024）
+  reflectH: IS_MOBILE_DEVICE ? 512 : 768,
+  shadow: IS_MOBILE_DEVICE ? 1024 : 1536,     // 静态阴影贴图（原 1024 / 2048），且只烘一次
+  sparkGhost: IS_MOBILE_DEVICE ? 0.5 : 1.0,   // 粒子拖尾鬼影折半：压轴加色 overdraw 约减半
+  smokePuff: IS_MOBILE_DEVICE ? 0.6 : 1.0,    // 烟雾团数量 ×0.6
+  lightKeep: IS_MOBILE_DEVICE ? 12 : 24,      // 手机只保留最亮的 12 盏静态点光源（其余移除并略微补偿亮度）
+  dynMin: IS_MOBILE_DEVICE ? 0.72 : 0.8,      // 自适应分辨率下限
+};
 let rot90 = false;
 let VIEW_W = window.innerWidth, VIEW_H = window.innerHeight;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false });
-let DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+let DPR = Math.min(window.devicePixelRatio || 1, QLT.dprCap);
+const DPR_CAP = DPR;
 let previewExport = null;              // 管理台高清截图 / 录视频时的临时导出分辨率会话
 renderer.setPixelRatio(DPR);
 renderer.setSize(VIEW_W, VIEW_H);
@@ -2071,7 +2087,7 @@ const WATER_SHADER = {
     }`
 };
 const water = new Reflector(new THREE.CircleGeometry(700, 136), {
-  clipBias: 0.003, textureWidth: isTouchDevice ? 1536 : 2048, textureHeight: isTouchDevice ? 768 : 1024, color: 0x8899bb, multisample: 0, shader: WATER_SHADER
+  clipBias: 0.003, textureWidth: QLT.reflectW, textureHeight: QLT.reflectH, color: 0x8899bb, multisample: 0, shader: WATER_SHADER
 });
 water.rotation.x = -Math.PI / 2; water.position.y = 0.0; water.matrixAutoUpdate = true; scene.add(water);
 
@@ -4627,7 +4643,7 @@ moonLight.position.set(-230, 280, -300);
 moonLight.target.position.set(0, 38 * WS, 0);
 scene.add(moonLight, moonLight.target);
 moonLight.castShadow = true;
-const SHADOW_SIZE = isTouchDevice ? 1024 : 2048;
+const SHADOW_SIZE = QLT.shadow;
 moonLight.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
 moonLight.shadow.camera.left = -130; moonLight.shadow.camera.right = 130;
 moonLight.shadow.camera.top = 155; moonLight.shadow.camera.bottom = -110;
@@ -4914,7 +4930,7 @@ const smokeMat = new THREE.ShaderMaterial({
 class ShellGeo {
   constructor() { this.pos = []; this.vel = []; this.col = []; this.birth = []; this.life = []; this.size = []; this.seed = []; this.drag = []; this.grav = []; this.ghost = []; this.tw = []; this.maxT = 0; }
   spark(origin, vx, vy, vz, color, birth, life, size, drag, grav, opt) {
-    const G = opt && opt.ghosts != null ? opt.ghosts : 0, lag = (opt && opt.lag) || 0.016, tw = (opt && opt.twinkle) || 0;
+    const G = opt && opt.ghosts != null ? Math.max(0, Math.round(opt.ghosts * QLT.sparkGhost)) : 0, lag = (opt && opt.lag) || 0.016, tw = (opt && opt.twinkle) || 0;
     for (let j = 0; j <= G; j++) {
       this.pos.push(origin.x, origin.y, origin.z);
       this.vel.push(vx, vy, vz);
@@ -5270,7 +5286,7 @@ function queueShell(burstAt, opts = {}) {
 
   // —— 烟雾：爆点周围一团缓慢扩散的薄烟
   const smokeCol = (c) => SMOKE_BASE.clone().add(P.A.clone().multiplyScalar(0.055)).multiplyScalar(c);
-  const puffs = hero ? 14 : 8;
+  const puffs = Math.max(3, Math.round((hero ? 14 : 8) * QLT.smokePuff));
   for (let i = 0; i < puffs; i++) {
     randUnit(_v1);
     const rad = fr(2, 13) * (hero ? 1.3 : 1), sp = fr(1.2, 4.2);
@@ -5818,6 +5834,17 @@ const GradeShader = {
     }`
 };
 const gradePass = new ShaderPass(GradeShader); composer.addPass(gradePass);
+// Bloom 预算：触屏中档按半分辨率跑 UnrealBloomPass 的多级模糊；管理台 1080p/2K 导出时临时切回满分辨率
+let BLOOM_Q = QLT.bloomScale;
+(function fitBloomBudget() {
+  const origSetSize = composer.setSize.bind(composer);
+  composer.setSize = (w, h) => {
+    origSetSize(w, h);
+    const pr = (composer.getPixelRatio ? composer.getPixelRatio() : DPR) || 1;
+    bloomPass.setSize(Math.max(2, Math.round(w * pr * BLOOM_Q)), Math.max(2, Math.round(h * pr * BLOOM_Q)));
+  };
+  composer.setSize(VIEW_W, VIEW_H);
+})();
 
 /* =========================================================================
    14. 视角控制 & 交互
@@ -5961,6 +5988,24 @@ if (mode === 'orbit') { controls.enabled = true; drone.visible = true; camera.fo
 const _q = new THREE.Quaternion(), _m4 = new THREE.Matrix4(), _right = new THREE.Vector3(), _up0 = new THREE.Vector3(), _fwd = new THREE.Vector3();
 const _camPos = new THREE.Vector3(), _camQuat = new THREE.Quaternion(), _euler = new THREE.Euler(), _pc = new THREE.Vector3();
 let fovSmooth = 84, lastNow = performance.now() / 1000, uiClock = 0, firstFrame = true, cinemaOn = false;
+// —— 自适应内部分辨率（省着花）：实时预览连续 1.1s 平均帧率 < 44fps 就降一档像素比（最低 QLT.dynMin），
+//    帧率稳在 57fps 以上 4.5s 再慢慢升回；管理台导出期间不参与。——
+let dynDpr = DPR, dynAcc = 0, dynN = 0, dynCool = 0, dynStable = 0;
+function applyDynDpr(v) {
+  dynDpr = v; DPR = v;
+  renderer.setPixelRatio(v);
+  if (composer.setPixelRatio) composer.setPixelRatio(v); else composer.setSize(VIEW_W, VIEW_H);
+  fwSetPointRatio(v);
+}
+function trimStaticLights() {
+  if (!IS_MOBILE_DEVICE) return;
+  const keep = [];
+  scene.traverse(o => { if (o.isPointLight && !flashLights.some(f => f.light === o)) keep.push(o); });
+  if (keep.length <= QLT.lightKeep) return;
+  keep.sort((a, b) => b.intensity - a.intensity);
+  for (let i = QLT.lightKeep; i < keep.length; i++) { const l = keep[i]; if (l.parent) l.parent.remove(l); }
+  for (let i = 0; i < QLT.lightKeep; i++) keep[i].intensity *= 1.12;
+}
 let pullFovStart = 84, pullFovSet = false;          // 拉远起始 FOV（取穿越最后一帧实际值，避免速度/慢动作变化时出现视角跳变）
 let offlineExport = null;                           // 离线高清导出录制会话（激活时暂停实时 rAF 推进，由导出循环逐帧驱动）
 let previewRecord = null;                           // 当前管理台录制会话（离线完整录制或实时降级录制）
@@ -6440,13 +6485,35 @@ function animate() {
   requestAnimationFrame(animate);
   if (offlineExport) return;              // 离线整轮导出进行中：由导出循环逐帧调用 advanceAndRender
   const now = performance.now() / 1000;
-  const dt = Math.min(now - lastNow, 0.05); lastNow = now;
+  const rawDt = now - lastNow;
+  const dt = Math.min(rawDt, 0.05); lastNow = now;
+  // 帧率监测（忽略切后台/暂停/导出的大间隔）
+  if (!paused && !previewExport && !previewRecord && rawDt > 0 && rawDt < 0.4) {
+    dynAcc += rawDt; dynN++; dynCool -= rawDt;
+    if (dynAcc >= 1.1) {
+      const fpsAvg = dynN / dynAcc;
+      dynAcc = 0; dynN = 0;
+      if (dynCool <= 0) {
+        if (fpsAvg < 44 && dynDpr > QLT.dynMin + 1e-3) {
+          applyDynDpr(Math.max(QLT.dynMin, dynDpr * 0.88));
+          dynCool = 1.4; dynStable = 0;
+        } else if (fpsAvg > 57 && dynDpr < DPR_CAP - 1e-3) {
+          dynStable += 1.1;
+          if (dynStable > 4.5) { applyDynDpr(Math.min(DPR_CAP, dynDpr * 1.06)); dynStable = 0; dynCool = 2.0; }
+        } else dynStable = 0;
+      }
+    }
+  }
   advanceAndRender(dt, null);
 }
 
 prewarm(simTime);
 setMode(mode);
 updateOsdScale();
+// 静态场景阴影只烘焙一次（月光平行光与建筑都不动，烟花闪灯不投影），省掉每帧一次全场景深度渲染
+moonLight.shadow.autoUpdate = false;
+moonLight.shadow.needsUpdate = true;
+trimStaticLights();
 ui.btnPause.dataset.on = paused ? '1' : '0'; if (paused) ui.btnPause.textContent = '继续';
 animate();
 
@@ -6460,6 +6527,7 @@ window.__CASTLE__ = {
   pull: { p0: _PULL_P0, q0: _PULL_Q0, q1: FAR_QUAT, tangent: PULL_TANGENT, get alpha() { return PULL_ALPHA; }, get spinP() { return PULL_SPIN_P; } },
   fit: { get narrow() { return viewNarrow; }, get textSx() { return TL[0] ? TL[0].sx : 1; }, get farFov() { return farFovDyn; }, apply: applyViewFit },
   trees: treeStats,
+  quality: { get tier() { return QLT.tier; }, get dpr() { return +dynDpr.toFixed(2); }, get cap() { return DPR_CAP; }, get bloomScale() { return BLOOM_Q; }, get shadowFrozen() { return moonLight.shadow.autoUpdate === false; } },
   get time() { return simTime; }, set time(v) { simTime = v; timeU.value = v; },
   pause(v = true) { paused = v; }, setMode, triggerFinale,
   path(t) { const s = samplePath(t); return { x: s.pos.x, y: s.pos.y, z: s.pos.z, fx: s.fwd.x, fy: s.fwd.y, fz: s.fwd.z, roll: s.roll }; },
@@ -6564,8 +6632,9 @@ function fwSetPointRatio(v) {
 }
 // 把渲染器切到固定高清分辨率（不受预览 iframe 宽度限制），像素比按 1 计算，粒子大小与 1080p/2K 画面匹配
 function fwBeginExport(w, h) {
-  const prev = { dpr: DPR };
+  const prev = { dpr: DPR, bloomQ: BLOOM_Q };
   previewExport = { prev: prev };
+  BLOOM_Q = 1;                       // 成片导出始终满分辨率 Bloom
   DPR = 1;
   renderer.setPixelRatio(1);
   renderer.setSize(w, h, false);
@@ -6579,6 +6648,7 @@ function fwEndExport() {
   const ex = previewExport; if (!ex) return;
   previewExport = null;
   DPR = ex.prev.dpr;
+  BLOOM_Q = ex.prev.bloomQ != null ? ex.prev.bloomQ : QLT.bloomScale;
   fwSetPointRatio(DPR);
   renderer.setPixelRatio(DPR);
   if (composer.setPixelRatio) composer.setPixelRatio(DPR);
