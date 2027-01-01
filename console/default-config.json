@@ -3,6 +3,9 @@
   "camera": {
     "mode": "forwardTurn"
   },
+  "scene": {
+    "mode": "castle"
+  },
   "moon": {
     "autoAvoid": true,
     "x": -430,

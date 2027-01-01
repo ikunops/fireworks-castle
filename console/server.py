@@ -98,6 +98,28 @@ def norm_camera_mode(v):
     return s if s in CAMERA_MODES else 'forwardTurn'
 
 
+# 场景模式（与网页 fwSceneMode / 管理台 normSceneMode 一致）；默认 castle = 原版魔幻城堡
+SCENE_MODES = ('castle', 'guiyang', 'alpine', 'manor')
+SCENE_ALIASES = {
+    'whitehouse': 'guiyang', 'bai': 'guiyang', 'bai_gong': 'guiyang', 'bai gong': 'guiyang', 'guizhou': 'guiyang',
+    'europe': 'alpine', 'european': 'alpine', 'neuschwanstein': 'alpine',
+    'french': 'manor', 'chateau': 'manor',
+}
+
+
+def norm_scene_mode(v):
+    s = str(v or '').strip()
+    low = s.lower()
+    s = SCENE_ALIASES.get(s, SCENE_ALIASES.get(low, low))
+    if '白宫' in s or '贵阳' in s:
+        return 'guiyang'
+    if '古堡' in s or '欧陆' in s:
+        return 'alpine'
+    if '庄园' in s or '法式' in s:
+        return 'manor'
+    return s if s in SCENE_MODES else 'castle'
+
+
 def norm_line_mode(ln):
     if not isinstance(ln, dict):
         return 'volley'
@@ -217,12 +239,18 @@ def normalize_config(raw):
         # 默认配置本身也补齐 camera/moon，保证 /api/config 返回结构稳定
         if not isinstance(C.get('camera'), dict):
             C['camera'] = {'mode': 'forwardTurn'}
+        if not isinstance(C.get('scene'), dict):
+            C['scene'] = {'mode': 'castle'}
         if not isinstance(C.get('moon'), dict):
             C['moon'] = {'autoAvoid': True, 'x': -430, 'y': 468}
         return C
     # 运镜模式：旧配置没有 camera 字段时默认走新的 forwardTurn；非法值回退默认
     cam = raw.get('camera')
     C['camera'] = {'mode': norm_camera_mode(cam.get('mode') if isinstance(cam, dict) else 'forwardTurn')}
+    # 场景：旧配置没有 scene 字段时默认 castle（原版魔幻城堡）；非法值回退 castle
+    scn = raw.get('scene')
+    Dscene = DEFAULT_CFG.get('scene') if isinstance(DEFAULT_CFG.get('scene'), dict) else {'mode': 'castle'}
+    C['scene'] = {'mode': norm_scene_mode((scn.get('mode') if isinstance(scn, dict) else None) or Dscene.get('mode', 'castle'))}
     # 月亮位置：autoAvoid=true 时 x/y 是倾向位置，由网页按文字投影自动找空位；false 时严格使用 x/y
     Dmoon = DEFAULT_CFG.get('moon') if isinstance(DEFAULT_CFG.get('moon'), dict) else {'autoAvoid': True, 'x': -430, 'y': 468}
     moon = raw.get('moon')
