@@ -87,6 +87,16 @@ TEXT_LINE_GAP = 0.46
 CUSTOM_MODE_VALUES = ('custom', 'sequence', 'manual', 'free', '逐字', '逐字自调', '自调')
 VALID_MODE_VALUES = ('volley',) + CUSTOM_MODE_VALUES
 
+# 运镜预设与月亮位置（与网页 / 管理台保持一致）；默认 forwardTurn = 前行穿云 · 调头回望
+CAMERA_MODES = ('forwardTurn', 'pullback', 'lowFlyUp', 'spiral', 'dive')
+CAMERA_ALIASES = {'pullBack': 'pullback', 'orbitBack': 'pullback', 'retreat': 'pullback'}
+
+
+def norm_camera_mode(v):
+    s = str(v or '').strip()
+    s = CAMERA_ALIASES.get(s, s)
+    return s if s in CAMERA_MODES else 'forwardTurn'
+
 
 def norm_line_mode(ln):
     if not isinstance(ln, dict):
@@ -204,7 +214,24 @@ def norm_line(ln, i):
 def normalize_config(raw):
     C = copy.deepcopy(DEFAULT_CFG)
     if not isinstance(raw, dict):
+        # 默认配置本身也补齐 camera/moon，保证 /api/config 返回结构稳定
+        if not isinstance(C.get('camera'), dict):
+            C['camera'] = {'mode': 'forwardTurn'}
+        if not isinstance(C.get('moon'), dict):
+            C['moon'] = {'autoAvoid': True, 'x': -430, 'y': 468}
         return C
+    # 运镜模式：旧配置没有 camera 字段时默认走新的 forwardTurn；非法值回退默认
+    cam = raw.get('camera')
+    C['camera'] = {'mode': norm_camera_mode(cam.get('mode') if isinstance(cam, dict) else 'forwardTurn')}
+    # 月亮位置：autoAvoid=true 时 x/y 是倾向位置，由网页按文字投影自动找空位；false 时严格使用 x/y
+    Dmoon = DEFAULT_CFG.get('moon') if isinstance(DEFAULT_CFG.get('moon'), dict) else {'autoAvoid': True, 'x': -430, 'y': 468}
+    moon = raw.get('moon')
+    M = {'autoAvoid': bool(Dmoon.get('autoAvoid', True)), 'x': float(Dmoon.get('x', -430)), 'y': float(Dmoon.get('y', 468))}
+    if isinstance(moon, dict):
+        M['autoAvoid'] = as_bool(moon.get('autoAvoid'), M['autoAvoid'])
+        M['x'] = rnd(clamp_num(moon.get('x'), -520, 520, M['x']), 1)
+        M['y'] = rnd(clamp_num(moon.get('y'), 220, 680, M['y']), 1)
+    C['moon'] = M
     t = raw.get('text')
     if isinstance(t, dict):
         C['text']['enabled'] = as_bool(t.get('enabled'), True)

@@ -60,7 +60,7 @@ button{cursor:pointer}
 
 /* ---------- layout ---------- */
 .layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(620px,42vw,680px);gap:20px;max-width:1640px;margin:0 auto;padding:20px 22px 70px;align-items:start}
-.tabs{position:sticky;top:var(--topbar-h,61px);z-index:25;display:flex;gap:8px;margin:0 -8px 14px;padding:10px 8px;border-radius:0 0 14px 14px;
+.tabs{position:sticky;top:var(--topbar-h,61px);z-index:25;display:flex;flex-wrap:wrap;gap:8px;margin:0 -8px 14px;padding:10px 8px;border-radius:0 0 14px 14px;
   background:linear-gradient(180deg,rgba(7,11,24,.97),rgba(7,11,24,.9));backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 8px 24px rgba(2,4,12,.28)}
 .tab{padding:9px 18px;border-radius:12px;border:1px solid transparent;background:transparent;color:var(--mut);font-weight:600}
 .tab.on{background:rgba(255,255,255,.07);border-color:var(--line);color:var(--txt)}
@@ -152,6 +152,20 @@ textarea.times:focus{border-color:rgba(255,190,110,.65)}
 .rangeTbl th{color:var(--mut);font-weight:500;text-align:left;padding:4px 6px 6px;font-size:11.5px}
 .rangeTbl td{padding:4px 6px}
 .rangeTbl input{width:100%;background:rgba(5,9,22,.55);border:1px solid var(--line);border-radius:7px;padding:5px 6px;outline:none;font-size:12px}
+
+/* 运镜卡片 */
+.camGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:10px}
+.camCard{position:relative;text-align:left;border:1px solid var(--line);background:rgba(5,9,22,.42);border-radius:13px;padding:12px 13px 10px;transition:.15s;min-height:112px}
+.camCard:hover{border-color:rgba(160,180,255,.38);background:rgba(255,255,255,.055)}
+.camCard.on{border-color:rgba(255,205,130,.62);background:linear-gradient(145deg,rgba(255,180,94,.15),rgba(255,127,178,.065));box-shadow:inset 0 0 0 1px rgba(255,205,130,.16)}
+.camCard b{display:block;font-size:13.5px;margin-bottom:5px;color:var(--txt);padding-right:42px}
+.camCard.on b{color:var(--gold)}
+.camCard em{display:block;font-style:normal;font-size:11.5px;line-height:1.58;color:var(--mut)}
+.camCard .camTag{position:absolute;right:10px;top:10px;font-size:10px;padding:2px 6px;border-radius:6px;background:rgba(255,207,122,.15);color:var(--gold);font-weight:700}
+.camCard .camSel{display:none;margin-top:7px;font-size:11px;color:var(--gold);font-weight:700;letter-spacing:.04em}
+.camCard.on .camSel{display:block}
+.moonPreviewTag{display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:11.5px;color:var(--mut);padding:4px 9px;border-radius:999px;border:1px solid var(--line);background:rgba(5,9,22,.35)}
+.moonPreviewTag b{color:var(--gold);font-weight:600}
 
 /* ---------- stage ---------- */
 .stage{position:sticky;top:calc(var(--topbar-h,61px) + 16px);background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;backdrop-filter:blur(10px);box-shadow:0 20px 50px rgba(0,0,0,.3)}
@@ -246,9 +260,11 @@ textarea.times:focus{border-color:rgba(255,190,110,.65)}
       <div class="tabs">
         <button class="tab on" data-tab="text">文字烟花 <span class="cnt" id="cntText"></span></button>
         <button class="tab" data-tab="fw">烟花编排 <span class="cnt" id="cntFw"></span></button>
+        <button class="tab" data-tab="motion">运镜 <span class="cnt" id="cntMotion"></span></button>
       </div>
       <div id="panelText"></div>
       <div id="panelFw" class="hidden"></div>
+      <div id="panelMotion" class="hidden"></div>
       <div class="note" id="metaLine" style="text-align:center;margin-top:18px"></div>
     </section>
 
@@ -261,8 +277,8 @@ textarea.times:focus{border-color:rgba(255,190,110,.65)}
         </div>
         <div class="seg" id="timeSeg">
           <button data-action="ptime" data-v="0">从头</button>
-          <button data-action="ptime" data-v="15.6">拉远</button>
-          <button data-action="ptime" data-v="16.9" class="on">压轴</button>
+          <button data-action="ptime" data-v="15.6">过渡</button>
+          <button data-action="ptime" data-v="24.8" class="on">压轴</button>
         </div>
         <button class="btn tiny" data-action="refreshPreview" title="重新加载预览">↻</button>
         <button class="btn tiny pvbtn" data-action="previewUi" id="btnPreviewUi" title="隐藏 / 显示预览画面里的 HUD 和底部按钮">去掉界面</button>
@@ -307,7 +323,7 @@ const PALETTES = [
   ['#3ee6ff', '#5c9dff'], ['#39ffb5', '#d4ff66'], ['#4a8dff', '#d6e4ff'], ['#ffffff', '#cfe4ff'],
   ['#ff8a3d', '#ffe66b'], ['#ff4f8b', '#ffc0dc'], ['#a0f0ff', '#ff9de2'],
 ];
-let cfg = null, savedStr = '', meta = {}, previewTime = 16.9, previewOn = true, tab = 'text';
+let cfg = null, savedStr = '', meta = {}, previewTime = 24.8, previewOn = true, tab = 'text';
 let previewTimer = null, pvSeq = 0, aspect = 'desktop';
 let previewUiHidden = false, previewRecording = false, previewPending = '', previewRecPhase = '', previewRecElapsed = 0, previewRecTotal = 0, previewRecTimer = null, previewRecWatch = null, previewShotWatch = null;
 let previewCap = null, recordWin = null, usingPopupRec = false, recordWinPoll = null;   // 预览安全上下文能力 / 顶层高清录制小窗（HTTP 管理台下 iframe 无 WebCodecs，改由 HTTPS 小窗离线编码标准 MP4）
@@ -316,6 +332,30 @@ const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 const clone = o => JSON.parse(JSON.stringify(o));
 const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/* ---------- 运镜与月亮（与网页 fwNormConfig / server.py 保持一致） ---------- */
+const CAMERA_OPTIONS = [
+  { id: 'forwardTurn', name: '前行穿云 · 调头回望', short: '前行调头', tag: '推荐', desc: '只往前飞：沿城堡左翼外侧掠进高空烟花海，飞向远处后压坡 180° 调头正对城堡，再进入压轴齐放。' },
+  { id: 'pullback', name: '环绕穿梭 · 倒退拉远', short: '环绕倒退', tag: '原版', desc: '保留之前的闭环路线：贴近城堡与烟花环绕穿梭，末段倒退拉远到全景机位。' },
+  { id: 'lowFlyUp', name: '贴水掠桥 · 跃升冲天', short: '贴水跃升', tag: '低空→高空', desc: '先贴着湖面掠过栈桥、堤岸与城堡脚下，再沿一侧拉起冲天，穿过高空烟花后飞向远端调头回望。' },
+  { id: 'spiral', name: '绕塔螺旋 · 盘升回望', short: '螺旋盘升', tag: '绕塔', desc: '贴着塔群绕城堡螺旋盘升，近距离看塔尖与墙面，再甩向高空烟花与远端全景。' },
+  { id: 'dive', name: '高空俯冲 · 穿云下探', short: '高空俯冲', tag: '俯冲', desc: '从极高夜空一路俯冲穿云下探，掠过湖面再拉升，飞向远端后调头回望进入压轴。' }
+];
+function normCamMode(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (s === 'pullBack' || s === 'orbitBack' || s === 'retreat') return 'pullback';
+  return CAMERA_OPTIONS.some(o => o.id === s) ? s : 'forwardTurn';
+}
+function ensureViewCfg(c) {
+  if (!c || typeof c !== 'object') return c;
+  if (!c.camera || typeof c.camera !== 'object') c.camera = {};
+  c.camera.mode = normCamMode(c.camera.mode);
+  if (!c.moon || typeof c.moon !== 'object') c.moon = {};
+  if (typeof c.moon.autoAvoid !== 'boolean') c.moon.autoAvoid = true;
+  let mx = Number(c.moon.x); c.moon.x = isFinite(mx) ? Math.max(-520, Math.min(520, mx)) : -430;
+  let my = Number(c.moon.y); c.moon.y = isFinite(my) ? Math.max(220, Math.min(680, my)) : 468;
+  return c;
+}
 
 /* ---------- 小工具 ---------- */
 function toast(msg, kind) {
@@ -479,7 +519,7 @@ async function enterApp() {
   stopRecTimer(); updatePreviewTools();
   try {
     const r = await api('/api/config');
-    cfg = r.config; meta = r.meta || {}; savedStr = JSON.stringify(cfg);
+    cfg = ensureViewCfg(r.config); meta = r.meta || {}; savedStr = JSON.stringify(cfg);
     renderAll(); updateMetaLine(); updateDirty(); updatePreviewTools();
     // 窄屏默认收起预览
     if (window.innerWidth <= 1120) { document.body.classList.remove('show-stage'); $('#btnStage').style.display = 'inline-flex'; }
@@ -714,11 +754,15 @@ function fld(label, path, val, opt) {
 }
 
 function renderAll() {
+  ensureViewCfg(cfg);
   renderText();
   renderFireworks();
+  renderMotion();
   const n = cfg.text.lines.length;
   $('#cntText').textContent = cfg.text.enabled ? (n + ' 行') : '无文字版';
   $('#cntFw').textContent = (cfg.fireworks.rounds.length + ' 轮齐放');
+  const cm = CAMERA_OPTIONS.find(o => o.id === normCamMode(cfg.camera.mode)) || CAMERA_OPTIONS[0];
+  $('#cntMotion').textContent = cm.short;
 }
 
 function updateMasterVisual() {
@@ -908,6 +952,36 @@ function renderFireworks() {
   renderRounds();
 }
 
+/* ---------- 渲染：运镜与月亮 ---------- */
+function renderMotion() {
+  const box = $('#panelMotion'); if (!box || !cfg) return;
+  ensureViewCfg(cfg);
+  const cur = normCamMode(cfg.camera.mode), M = cfg.moon;
+  let h = '<section class="card"><div class="card-h"><h2>运镜方式</h2><small>控制公网页与预览的 FPV 运镜；5 种都共用同一时间轴（15.6s 穿梭 + 4.6s 过渡 → 20.2s 到达全景），文字烟花与压轴齐放排程不变</small></div>' +
+    '<div class="camGrid">' + CAMERA_OPTIONS.map(o =>
+      '<button type="button" class="camCard' + (o.id === cur ? ' on' : '') + '" data-action="setCamera" data-mode="' + o.id + '">' +
+        '<span class="camTag">' + esc(o.tag) + '</span>' +
+        '<b>' + esc(o.name) + '</b><em>' + esc(o.desc) + '</em>' +
+        '<span class="camSel">✓ 当前使用</span>' +
+      '</button>').join('') + '</div>' +
+    '<div class="note">切换后右侧预览会自动重载；默认「前行穿云 · 调头回望」。手机竖屏下终点机位与文字自适应逻辑对 5 种运镜通用，离线录视频也逐帧一致。</div></section>';
+
+  h += '<section class="card"><div class="card-h"><h2>月亮位置</h2><small>月亮在最终全景里的位置；默认自动避让文字</small></div>' +
+    '<label class="bigswitch ' + (M.autoAvoid ? 'on' : '') + '" id="moonAuto"><input type="checkbox" data-path="moon.autoAvoid" ' + (M.autoAvoid ? 'checked' : '') + '>' +
+      '<span class="knob"></span><div><b>' + (M.autoAvoid ? '自动避让文字（推荐）' : '已关闭自动避让 · 手动定位') + '</b>' +
+      '<em>' + (M.autoAvoid
+        ? '按最终全景机位（含缓慢推近与左右微摆）的文字投影计算，自动把月亮挪到离下方“倾向位置”最近且不压字的空位。'
+        : '月亮严格按下方 X / Y 世界坐标摆放；文字移动后不会自动让位，可随时重新打开自动避让。') + '</em></div></label>' +
+    '<div class="grid3" style="margin-top:13px">' +
+      fld(M.autoAvoid ? '倾向水平位置 X（自动避让的起点）' : '水平位置 X（负=左，正=右）', 'moon.x', M.x, { attrs: 'min="-520" max="520" step="5"', title: '负值在画面左侧、正值在右侧；自动避让开启时以此位置为倾向点，在附近寻找不压字的空位' }) +
+      fld(M.autoAvoid ? '倾向高度 Y（自动避让的起点）' : '高度 Y（越大越高）', 'moon.y', M.y, { attrs: 'min="220" max="680" step="5"', title: '世界坐标高度；自动避让开启时作为倾向点，月亮会自动上移/侧移避开文字' }) +
+    '</div>' +
+    '<div class="moonPreviewTag">当前状态：<b>' + (M.autoAvoid ? '自动避让已开启（倾向位置 ' + esc(M.x) + ' / ' + esc(M.y) + '）' : '手动定位（' + esc(M.x) + ' / ' + esc(M.y) + '）') + '</b></div>' +
+    '<div class="note">只移动月亮与月晕的贴图位置；月光照明与城堡阴影方向保持独立，不会跟着月亮乱转。调整后可在右侧预览把时间拨到“压轴”看最终效果。</div></section>';
+  box.innerHTML = h;
+  const cnt = $('#cntMotion'); if (cnt) cnt.textContent = (CAMERA_OPTIONS.find(o => o.id === cur) || CAMERA_OPTIONS[0]).short;
+}
+
 function renderRounds() {
   const box = $('#roundsBox'); if (!box) return;
   const rs = cfg.fireworks.rounds;
@@ -1056,6 +1130,8 @@ function afterPathChange(el, p, v) {
     syncLineTimingUI();
   } else if (p === 'fireworks.clearance.grow') {
     // 仅预览
+  } else if (p === 'moon.autoAvoid') {
+    renderMotion();
   }
   afterAnyChange();
 }
@@ -1196,6 +1272,16 @@ document.addEventListener('click', async e => {
         if (previewPending === 'shot') { previewPending = ''; updatePreviewTools(); toast('截图超时，请刷新预览后重试', 'err'); }
       }, 10000);
     }
+    else if (act === 'setCamera') {
+      const m = normCamMode(btn.dataset.mode);
+      if (!cfg.camera) cfg.camera = {};
+      if (normCamMode(cfg.camera.mode) === m) return;
+      cfg.camera.mode = m;
+      const o = CAMERA_OPTIONS.find(x => x.id === m) || CAMERA_OPTIONS[0];
+      renderMotion(); updateDirty();
+      toast('运镜已切换为「' + o.name + '」' + (m === 'pullback' ? '（保留的原版路线）' : '') + '，正在刷新右侧预览');
+      afterAnyChange();
+    }
     else if (act === 'toggleStage') { document.body.classList.toggle('show-stage'); }
     else if (act === 'resetAll') await resetAll();
     else if (act === 'openVersions') await openVersions();
@@ -1218,6 +1304,7 @@ $('.tabs').addEventListener('click', e => {
   $$('.tab').forEach(x => x.classList.toggle('on', x === t));
   $('#panelText').classList.toggle('hidden', tab !== 'text');
   $('#panelFw').classList.toggle('hidden', tab !== 'fw');
+  $('#panelMotion').classList.toggle('hidden', tab !== 'motion');
 });
 
 /* ---------- 保存 / 重置 / 版本 / 密码 ---------- */
@@ -1228,7 +1315,7 @@ async function saveConfig() {
   btn.disabled = true; btn.textContent = '发布中…';
   try {
     const r = await api('/api/config', { method: 'POST', body: JSON.stringify({ config: cfg }) });
-    cfg = r.config; savedStr = JSON.stringify(cfg);
+    cfg = ensureViewCfg(r.config); savedStr = JSON.stringify(cfg);
     meta.updatedAt = r.meta.updatedAt;
     try { const rr = await api('/api/config'); meta = Object.assign(meta, rr.meta || {}); } catch (e2) {}
     renderAll(); updateDirty(); updateMetaLine();
@@ -1238,10 +1325,10 @@ async function saveConfig() {
 }
 
 async function resetAll() {
-  if (!confirm('确定恢复为默认配置吗？（默认：仅 2027 一行 · 3 轮齐放 · 33 秒循环）\n恢复后会立即发布到线上；当前配置会保留为历史版本，可随时回滚。')) return;
+  if (!confirm('确定恢复为默认配置吗？（默认：仅 2027 一行 · 3 轮齐放 · 33 秒循环 · 运镜「前行穿云 · 调头回望」 · 月亮自动避让文字）\n恢复后会立即发布到线上；当前配置会保留为历史版本，可随时回滚。')) return;
   try {
     const r = await api('/api/reset', { method: 'POST', body: '{}' });
-    cfg = r.config; savedStr = JSON.stringify(cfg); meta.updatedAt = r.meta.updatedAt;
+    cfg = ensureViewCfg(r.config); savedStr = JSON.stringify(cfg); meta.updatedAt = r.meta.updatedAt;
     try { const rr = await api('/api/config'); meta = Object.assign(meta, rr.meta || {}); } catch (e2) {}
     renderAll(); updateDirty(); updateMetaLine(); refreshPreview(true);
     toast('已恢复默认配置并发布');
@@ -1271,7 +1358,7 @@ async function openVersions() {
 async function restoreVersion(id) {
   if (!confirm('回滚到这个版本并立即发布到线上？当前线上配置会自动保留为一个历史版本，可再次回滚。')) return;
   const r = await api('/api/restore', { method: 'POST', body: JSON.stringify({ id: id }) });
-  cfg = r.config; savedStr = JSON.stringify(cfg); meta.updatedAt = r.meta.updatedAt;
+  cfg = ensureViewCfg(r.config); savedStr = JSON.stringify(cfg); meta.updatedAt = r.meta.updatedAt;
   try { const rr = await api('/api/config'); meta = Object.assign(meta, rr.meta || {}); } catch (e2) {}
   closeModal(); renderAll(); updateDirty(); updateMetaLine(); refreshPreview(true);
   toast('已回滚并发布');
