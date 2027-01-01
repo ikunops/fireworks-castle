@@ -3754,13 +3754,16 @@ let P_POS = [], P_TAN = [], P_FWD = [], P_RAWROLL = [], P_ROLL = [];
     let fwd;
     if (preset.legacyLook) {
       // 原版：高空段顺着航线望向天空深处，其余保留 42% 的凝视权重把城堡压在画面中心附近
-      const wSky = smoothstep(46, 62, p.y / WS);
+      // 贵阳航点整体抬高 1.5 倍：高度阈值按同一 y 比例还原，否则后半圈会被误判成“全程高空”，与 FOCUS 反向抵消 → 甩头/180° 翻转
+      const lookY = SCENE_MODE === 'guiyang' ? 1.5 : 1.0;
+      const wSky = smoothstep(46, 62, p.y / (WS * lookY));
       const ahead = p.clone().addScaledVector(t, 36 * WS); ahead.y += 12 * WS;
       const focus = FOCUS.clone().lerp(ahead, wSky);
       const toF = focus.sub(p).normalize();
       const c = t.dot(toF);
       const s = clamp(0.42 + 0.5 * clamp((0.8 - c) / 1.4, 0, 1), 0, 0.94) * (1 - 0.35 * wSky);
       fwd = t.clone().multiplyScalar(1 - s).addScaledVector(toF, s);
+      if (fwd.lengthSq() < 0.09) fwd.copy(toF);   // 防 t 与 toF 反向抵消时视线翻转（保底）
     } else {
       // 新运镜：默认沿航线向前望；绕塔/掠桥/俯冲段按权重把视线轻轻带向城堡，出航后交还给前方天空
       let wFocus = 0;
@@ -4680,15 +4683,18 @@ function buildDrone() {
   add(new THREE.BoxGeometry(0.28, 0.035, 0.4), new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.5, metalness: 0.2, emissive: 0x662200, emissiveIntensity: 0.5 }), 0, 0.105, -0.16);
   // 机臂 X 型
   for (const s of [1, -1]) { add(new THREE.BoxGeometry(1.02, 0.045, 0.07), carbon, 0, 0.005, 0, 0, Math.PI / 4 * s, 0); }
-  // 电机 + 桨
+  // 电机 + 桨（每个电机一个 rotor 组：桨盘 / 灯环 / 桨叶都放在本地 XZ 平面，动画只绕本地 Y 轴平面旋转）
+  const bladeMat = new THREE.MeshStandardMaterial({ color: 0x9aa6bd, roughness: 0.35, metalness: 0.65, transparent: true, opacity: 0.78, depthWrite: false });
   const motorPos = [[0.355, 0.345], [-0.355, 0.345], [0.355, -0.345], [-0.355, -0.345]];
   motorPos.forEach(([x, z], i) => {
     add(new THREE.CylinderGeometry(0.075, 0.085, 0.12, 14), metal, x, 0.06, z);
     add(new THREE.TorusGeometry(0.085, 0.022, 6, 16), i < 2 ? neonC : neonM, x, 0.085, z, Math.PI / 2, 0, 0);
     add(new THREE.CylinderGeometry(0.022, 0.03, 0.05, 8), carbon, x, 0.14, z);
-    const disc = add(new THREE.CylinderGeometry(0.245, 0.245, 0.008, 28), new THREE.MeshBasicMaterial({ color: i < 2 ? hdr(0.5, 1.7, 2.1) : hdr(1.9, 0.6, 1.7), transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending }), x, 0.16, z);
-    const ring = add(new THREE.TorusGeometry(0.245, 0.008, 4, 28), i < 2 ? neonC : neonM, x, 0.16, z, Math.PI / 2, 0, 0);
-    propDiscs.push(disc, ring);
+    const rotor = new THREE.Group(); rotor.position.set(x, 0.16, z); drone.add(rotor);
+    rotor.add(new THREE.Mesh(new THREE.CylinderGeometry(0.245, 0.245, 0.008, 28), new THREE.MeshBasicMaterial({ color: i < 2 ? hdr(0.5, 1.7, 2.1) : hdr(1.9, 0.6, 1.7), transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending })));
+    rotor.add(new THREE.Mesh(new THREE.TorusGeometry(0.245, 0.008, 4, 28).rotateX(Math.PI / 2), i < 2 ? neonC : neonM));
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.43, 0.006, 0.034), bladeMat); blade.position.y = -0.006; rotor.add(blade);
+    propDiscs.push(rotor);
   });
   // 前视摄像头（云台）
   add(new THREE.BoxGeometry(0.19, 0.17, 0.17), plastic, 0, 0.0, 0.37);
