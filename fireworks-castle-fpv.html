@@ -2853,6 +2853,151 @@ function fwRidgeRing(R, hMin, hMax, colLowHex, colHighHex, seed, freq, baseY, sn
   m.frustumCulled = false; scene.add(m); return m;
 }
 
+/* —— 山谷丘陵环（法式庄园用）：带径向坡面的实体环形丘陵，返回高度采样器，便于在坡上种树/点灯 —— */
+function fwHillRing(b, R, hMin, hMax, colLowHex, colHighHex, seed, freq, baseY, halfW, trees = 0, gap = 0) {
+  const segs = 200, rowsI = 4, rowsO = 4, cols = rowsI + rowsO + 1;
+  const cLow = new THREE.Color(colLowHex), cHigh = new THREE.Color(colHighHex), tc = new THREE.Color();
+  const hAt = (th) => {
+    const nx = Math.cos(th) * freq, nz = Math.sin(th) * freq;
+    const n = fbm2(nx + seed, nz - seed * 1.3, 5);
+    const det = fbm2(nx * 3.3 + seed * 2.1, nz * 3.3 + seed * 0.8, 4);
+    const s = 0.5 + 0.5 * Math.sin(th * 3.0 + seed) * Math.sin(th * 2.0 - seed * 0.7);
+    let h = hMin + (hMax - hMin) * clamp(s * 0.62 + n * 0.46 + det * 0.2 - 0.1, 0, 1.05);
+    if (gap > 0) {                                       // 谷口豁口（+z 方向）：让湖面一直延伸到远山之间
+      const ad = Math.atan2(Math.sin(th), Math.cos(th));
+      h *= 1 - 0.94 * Math.exp(-(ad * ad) / (gap * gap));
+    }
+    return h;
+  };
+  const yAt = (x, z) => {
+    const th = Math.atan2(x, z), rr = Math.hypot(x, z), h = hAt(th);
+    let t;
+    if (rr <= R) t = clamp((rr - (R - halfW)) / halfW, 0, 1);
+    else t = 1 - clamp((rr - R) / (halfW * 1.15), 0, 1);
+    return baseY + h * Math.pow(t, 0.92);
+  };
+  const pos = [], col = [], idx = [];
+  for (let i = 0; i <= segs; i++) {
+    const th = i / segs * TAU, h = hAt(th);
+    for (let k = 0; k < cols; k++) {
+      let r, t;
+      if (k <= rowsI) { t = k / rowsI; r = lerp(R - halfW, R, t); }
+      else { t = 1 - (k - rowsI) / rowsO; r = lerp(R, R + halfW * 1.15, (k - rowsI) / rowsO); }
+      const y = baseY + h * Math.pow(t, 0.92);
+      pos.push(Math.sin(th) * r, y, Math.cos(th) * r);
+      const mot = 0.76 + 0.44 * fbm2(Math.sin(th) * 6.3 + seed * 1.7, t * 4.4 + th * 2.1 + seed, 3);
+      tc.copy(cLow).lerp(cHigh, Math.pow(t, 0.8)).multiplyScalar((0.82 + 0.3 * t) * mot);
+      col.push(tc.r, tc.g, tc.b);
+    }
+  }
+  for (let i = 0; i < segs; i++) for (let k = 0; k < cols - 1; k++) {
+    const a = i * cols + k, b2 = a + cols;
+    idx.push(a, a + 1, b2, b2, a + 1, b2 + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: true, side: THREE.DoubleSide }));
+  m.frustumCulled = false; scene.add(m);
+  if (trees > 0 && b) {
+    const tr = mulberry32(Math.floor(seed * 977) + 23);
+    for (let j = 0; j < trees; j++) {
+      const th = tr() * TAU, rr = R + (tr() - 0.5) * halfW * 1.35;
+      const x = Math.sin(th) * rr, z = Math.cos(th) * rr, y = yAt(x, z);
+      if (y < baseY + 2.0) continue;
+      if (j % 5 === 0) fwRoundTree(b, x, y - 0.4, z, 4.6 + tr() * 3.0, 1.9 + tr() * 0.8, j % 2 ? 'hedge' : 'hedgeLight', tr);
+      else fwPine(b, x, y - 0.4, z, 6.5 + tr() * 5.5, 0.7 + tr() * 0.5);
+    }
+  }
+  return { R, halfW, baseY, hAt, yAt };
+}
+
+/* —— 雪岭山脉（雪峰古堡用）：径向坡面的实体环形山体（连续山脊 + 脊状噪声尖峰 + 雪线 + 月光块面），
+   比一圈竖直纸片/孤立圆锥更像真实雪山：从空中看是有体积的山脉，从地面看是连绵雪岭 —— */
+function fwSnowRange(R, hMin, hMax, seed, freq, baseY, halfW, snowLine, colLowHex, colMidHex, snowHex) {
+  const segs = 240, rowsI = 5, rowsO = 4, cols = rowsI + rowsO + 1;
+  const cLow = new THREE.Color(colLowHex), cMid = new THREE.Color(colMidHex), cSnow = new THREE.Color(snowHex), tc = new THREE.Color();
+  const hAt = (th) => {
+    const nx = Math.cos(th) * freq, nz = Math.sin(th) * freq;
+    const n = fbm2(nx + seed, nz - seed * 1.3, 5);
+    const rid = 1 - Math.abs(fbm2(nx * 1.7 + seed * 2.1 + 5.2, nz * 1.7 - seed + 1.3, 4) * 2 - 1);
+    const pk = Math.pow(Math.abs(Math.sin(th * 9 + seed * 2.2)), 4) * 0.22 + Math.pow(Math.abs(Math.sin(th * 17 - seed)), 5) * 0.16 + Math.pow(Math.abs(Math.sin(th * 29 + seed * 1.3)), 4) * 0.08;
+    return hMin + (hMax - hMin) * clamp(rid * 0.72 + n * 0.3 + pk - 0.1, 0, 1.14);
+  };
+  const pos = [], col = [], idx = [];
+  for (let i = 0; i <= segs; i++) {
+    const th = i / segs * TAU, h = hAt(th);
+    const nx = Math.cos(th) * freq, nz = Math.sin(th) * freq;
+    const nS = fbm2(nx * 4.1 + seed, nz * 4.1 + 3.7, 3) - 0.5;
+    const nd = -0.61 * Math.sin(th) - 0.79 * Math.cos(th);     // 月光方向（西北偏上）在环上的受光分量
+    const azShade = 0.70 + 0.36 * clamp(nd + nS * 0.55, -1, 1);
+    for (let k = 0; k < cols; k++) {
+      let r, t;
+      if (k <= rowsI) { t = k / rowsI; r = lerp(R - halfW, R, t); }
+      else { t = 1 - (k - rowsI) / rowsO; r = lerp(R, R + halfW * 1.15, (k - rowsI) / rowsO); }
+      const y = baseY + h * Math.pow(t, 1.18);
+      pos.push(Math.sin(th) * r, y, Math.cos(th) * r);
+      tc.copy(cLow).lerp(cMid, Math.pow(t, 0.9));
+      const sv = smoothstep(snowLine - 0.10, snowLine + 0.16, t + nS * 0.22);
+      tc.lerp(cSnow, clamp(sv, 0, 0.9));
+      tc.multiplyScalar(azShade * (0.86 + 0.22 * t) * (0.9 + 0.2 * (nS + 0.5)));
+      col.push(tc.r, tc.g, tc.b);
+    }
+  }
+  for (let i = 0; i < segs; i++) for (let k = 0; k < cols - 1; k++) {
+    const a = i * cols + k, b2 = a + cols;
+    idx.push(a, a + 1, b2, b2, a + 1, b2 + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: true, side: THREE.DoubleSide }));
+  m.frustumCulled = false; scene.add(m); return m;
+}
+
+/* —— 实体雪峰群（雪峰古堡用）：用 7 棱锥体堆叠出远近三层山群（顶点色渐变 + 雪线），
+   从地面/空中任意角度看都是实体山体，不再是一圈竖立的“纸片山脊” —— */
+function fwPeakRing(R, count, hMin, hMax, seed, baseY, colLowHex, colMidHex, colHighHex, snowLine, snowHex, baseRMin = 0.58, baseRMax = 0.9) {
+  const rnd = mulberry32(Math.floor(seed * 131) + 7);
+  const cLow = new THREE.Color(colLowHex), cMid = new THREE.Color(colMidHex), cHigh = new THREE.Color(colHighHex), cSnow = new THREE.Color(snowHex), tc = new THREE.Color();
+  const pos = [], col = [];
+  for (let i = 0; i < count; i++) {
+    const th = i / count * TAU + (rnd() - 0.5) * 0.12;
+    const rr = R * (0.94 + rnd() * 0.22);
+    const h = hMin + (hMax - hMin) * Math.pow(rnd(), 0.8);
+    const rb = h * (baseRMin + rnd() * (baseRMax - baseRMin));
+    const geo = new THREE.ConeGeometry(rb, h, 8, 1);
+    const ng = geo.toNonIndexed(); const pp = ng.attributes.position;
+    const ox = Math.sin(th) * rr, oz = Math.cos(th) * rr, rot = rnd() * Math.PI, c0 = Math.cos(rot), s0 = Math.sin(rot);
+    const jA = rnd() * TAU, jF = 2.3 + rnd() * 2.2, shade = 0.88 + rnd() * 0.2;
+    for (let k = 0; k < pp.count; k++) {
+      let x = pp.getX(k), y = pp.getY(k), z = pp.getZ(k);
+      const rl = Math.hypot(x, z) / rb;                 // 0 尖顶 → 1 底缘：底缘做不规则折线，避免完美几何三角形
+      if (rl > 0.05) {
+        const hj = 0.80 + 0.34 * (Math.sin(Math.atan2(z, x) * jF + jA) * 0.5 + 0.5);
+        x *= hj; z *= hj;
+      }
+      const xr = x * c0 - z * s0, zr = x * s0 + z * c0;
+      pos.push(xr + ox, y + baseY + h / 2, zr + oz);
+      const t = clamp(y / h + 0.5, 0, 1);
+      if (t < 0.5) tc.copy(cLow).lerp(cMid, t / 0.5); else tc.copy(cMid).lerp(cHigh, (t - 0.5) / 0.5);
+      const sv = smoothstep(snowLine - 0.12, snowLine + 0.14, t);
+      tc.lerp(cSnow, clamp(sv, 0, 0.9));
+      const facet = 0.84 + 0.20 * clamp((xr * -0.72 + zr * -0.69) / rb, -0.9, 1);   // 受月光一侧更亮，做出山体块面
+      tc.multiplyScalar(shade * facet);
+      col.push(tc.r, tc.g, tc.b);
+    }
+    geo.dispose(); ng.dispose();
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: true, side: THREE.DoubleSide }));
+  m.frustumCulled = false; scene.add(m); return m;
+}
+
 /* =========================================================================
    7.9.1 贵阳「花果园白宫」：十一层法式白色宫殿（花果园国际文化艺术交流中心）
    中轴对称、由中央向两翼层层跌落的山形宫殿 · 湖面倒影 + 贵阳城市天际线
@@ -2980,6 +3125,7 @@ function buildGuiyangScene() {
   const root = new THREE.Group(); root.name = 'scene_guiyang'; scene.add(root);
   const b = new GeoBatch(), sb = new GeoBatch();
   const PROM = 5.5, rnd = mulberry32(9611);
+  if (!MATS.cityGround) MATS.cityGround = std({ color: 0x121826, roughness: .95, metalness: 0.0 });
 
   /* —— 三层须弥座式滨湖台基（挡水基座 → 滨湖步道 → 主台基）—— */
   fwFB(b, 'baiStone', 250, 10.4, 78, 0, -5.0, -2);      // 顶 5.4
@@ -3190,6 +3336,32 @@ function buildGuiyangScene() {
     fwCyl(b, 'goldBright', 0.12, 0.3, 1.4, 6, ox, T0 + 21.6 - 0.4, CZ + oz + 11);
   }
 
+  /* —— 递归深化层：侧楼转角隅石 / 檐壁玫瑰花饰 / 屋脊金尖饰 / 台基栏杆石瓮 —— */
+  for (const s of [-1, 1]) for (const [cx0, w, d, zc, h] of SIDE_BLOCKS) {
+    const cx = s * cx0, zfq = zc + d / 2;
+    const nq = Math.floor(h / 2.3);
+    for (const sx of [-1, 1]) for (let k = 0; k < nq; k++) {
+      const wq = k % 2 ? 1.05 : 0.78;
+      fwFB(b, k % 2 ? 'baiTrim' : 'baiStone', wq, 1.25, 0.62, cx + sx * (w / 2 - wq / 2 + 0.12), P_Y + 0.55 + k * 2.3, zfq + 0.06);
+    }
+  }
+  for (let i = 0; i < 10; i++) {                                     // 檐壁玫瑰花饰（托座之间）
+    const rx = -31 + i * 6.2 + 3.1;
+    b.add(G.cyl(0.46, 0.46, 0.16, 14), 'goldBright', T(rx, CY - 2.35, CZ + CD / 2 + 0.14, Math.PI / 2, 0, 0));
+    b.add(G.sph(0.2, 8, 6), 'lampGold', T(rx, CY - 2.35, CZ + CD / 2 + 0.3));
+  }
+  for (let k = -10; k <= 10; k++) {                                  // 主楼孟莎顶前脊金尖饰
+    if (Math.abs(k) < 1) continue;
+    const fx = k * 2.1;
+    b.add(G.cyl(0.05, 0.16, 0.9, 6), 'goldBright', T(fx, CY + 13.05 + 0.45, CZ + 12.0));
+    b.add(G.sph(0.16, 6, 5), 'goldBright', T(fx, CY + 13.05 + 0.95, CZ + 12.0));
+  }
+  for (const s of [-1, 1]) for (const ux of [30, 44, 58, 72, 86, 100, 113]) {   // 台基栏杆石瓮
+    fwCyl(b, 'baiTrim', 0.34, 0.16, 0.56, 10, s * ux, P_Y + 1.66, 27.6);
+    b.add(G.sph(0.36, 8, 6), 'baiTrim', T(s * ux, P_Y + 2.46, 27.6, 0, 0, 0, 1, 1.15, 1));
+    b.add(G.sph(0.12, 6, 5), 'goldBright', T(s * ux, P_Y + 2.9, 27.6));
+  }
+
   /* —— 楼前花坛、灯球树与台基角饰 —— */
   for (const s of [-1, 1]) {
     // 主楼前长条花坛（门廊两侧）
@@ -3248,6 +3420,7 @@ function buildGuiyangScene() {
     addTower(x, 424 + rnd() * 128, 13 + rnd() * 12, 11 + rnd() * 10, 58 + Math.pow(rnd(), 1.45) * 112);
   }
   for (const t of skyTowers) {
+    fwFB(sb, 'cityGround', t.w * 1.45, 6.5, t.d * 1.45, t.x, 2.0, t.z);   // 裙楼基座，让高楼落在陆地上
     fwFB(sb, t.key, t.w, t.h, t.d, t.x, 0, t.z);
     if (t.h > 112) fwFB(sb, t.key, t.w * 0.68, t.h * 0.16, t.d * 0.68, t.x, t.h, t.z);
     if (t.twin) {
@@ -3260,6 +3433,30 @@ function buildGuiyangScene() {
       fwFB(sb, 'lampGold', t.w * 0.7, 0.6, 0.3, t.x, t.h + 0.4, t.z + t.d / 2 + 0.2);
       if (rnd() > 0.45) fwFB(sb, 'lampRed', 0.8, 0.8, 0.8, t.x, t.h + 1.6, t.z);
     }
+  }
+  /* —— 城市陆地：高楼不再泡在水里 —— 宫后大陆 / 远端大陆 / 两侧江岸 + 驳岸带/沿湖路灯/行道树 —— */
+  fwFB(sb, 'cityGround', 780, 2.4, 430, 0, 0, -310);                 // 宫后大陆（天际线主群 + 双子塔）
+  fwFB(sb, 'cityGround', 780, 2.4, 250, 0, 0, 520);                  // 远端大陆（U 弯之后的天际线）
+  // 宫后大陆临湖驳岸带 + 路灯 + 行道树
+  fwFB(sb, 'marble', 780, 0.42, 3.4, 0, 2.4, -94.4);
+  for (let k = 0; k < 29; k++) {
+    const xx = -364 + k * 26;
+    fwLampPost(sb, xx, 2.82, -93.2, 3.2, 0.4);
+    if (k % 2 === 1) fwRoundTree(sb, xx + 13, 2.4, -99.5, 7.0 + (k % 3), 2.6, k % 3 ? 'hedge' : 'hedgeLight', rnd);
+  }
+  // 远端大陆驳岸带 + 路灯
+  fwFB(sb, 'marble', 780, 0.42, 3.4, 0, 2.4, 396.6);
+  for (let k = 0; k < 25; k++) fwLampPost(sb, -360 + k * 30, 2.82, 395.4, 3.2, 0.4);
+  // 两侧江岸陆地 + 驳岸带 + 路灯 + 行道树
+  for (const s of [-1, 1]) {
+    fwFB(sb, 'cityGround', 192, 2.2, 350, s * 234, 0, 155);
+    fwFB(sb, 'marble', 3.2, 0.42, 352, s * 137.4, 2.2, 155);
+    for (let k = 0; k < 13; k++) {
+      const zz = -12 + k * 28;
+      fwLampPost(sb, s * 136.2, 2.62, zz, 3.2, 0.4);
+      if (k % 2 === 0) fwRoundTree(sb, s * 142.8, 2.2, zz + 12, 6.6 + (k % 3) * 0.8, 2.4, k % 3 ? 'hedge' : 'hedgeLight', rnd);
+    }
+    for (let k = 0; k < 9; k++) fwRoundTree(sb, s * 151.5, 2.2, -8 + k * 40 + (k % 2) * 9, 7.2, 2.7, 'hedge', rnd);
   }
   // 零散城市灯点
   for (let i = 0; i < 120; i++) {
@@ -3307,11 +3504,11 @@ function buildAlpineScene() {
   // —— 岩崖与雪峰背景（椭圆岩台 57×60，刚好托住 84×62 的圣城，且不侵入 spiral 低空起点）
   const cragH = (x, z) => {
     const rr = Math.hypot(x / 66, (z + 11) / 62);
-    const t = smoothstep(0.90, 1.36, rr);
+    const t = smoothstep(1.02, 1.44, rr);
     let h = lerp(CRAG_Y, -10, Math.pow(t, 0.70));
-    if (rr < 0.90) h = CRAG_Y;
+    if (rr < 1.02) h = CRAG_Y;                       // 平台外扩到 rr 1.02：四角圆塔（半径 6）与扶壁柱全部落在实地上
     const n = fbm2(x * 0.11 + 4.2, z * 0.11 - 2.7, 4) - 0.5;
-    const mask = smoothstep(0.88, 1.02, rr) * (1 - smoothstep(1.30, 1.42, rr));
+    const mask = smoothstep(1.0, 1.12, rr) * (1 - smoothstep(1.36, 1.46, rr));
     h += n * 12.0 * mask + Math.sin(h * 0.55 + x * 0.09) * 0.55 * mask;
     return h;
   };
@@ -3324,7 +3521,7 @@ function buildAlpineScene() {
       const rr = Math.hypot(x / 66, (z + 11) / 62);
       const n1 = fbm2(x * 0.18 + 7, z * 0.18 - 2, 3), n2 = vnoise(x * 0.62 + 3.3, z * 0.62);
       let r, g, bl;
-      if (h > 30 && rr < 0.97) { r = 0.11 + 0.04 * n1; g = 0.165 + 0.05 * n1; bl = 0.10 + 0.03 * n2; }
+      if (h > 30 && rr < 1.05) { r = 0.11 + 0.04 * n1; g = 0.165 + 0.05 * n1; bl = 0.10 + 0.03 * n2; }
       else if (h > 9) { const v = 0.10 + 0.085 * n1 + 0.035 * n2; r = v * 1.0; g = v * 1.0; bl = v * 1.08; }
       else { const v = 0.045 + 0.05 * n2; r = v * 0.9; g = v * 0.98; bl = v * 1.1; }
       cols.push(r, g, bl);
@@ -3334,10 +3531,14 @@ function buildAlpineScene() {
     const crag = new THREE.Mesh(cg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .97, metalness: .02 }));
     crag.receiveShadow = true; crag.castShadow = true; root.add(crag);
   }
-  // 三层雪峰剪影环
-  fwRidgeRing(440, 16, 86, 0x0a1628, 0x35506f, 13.7, 3.1, -7, 0.84);
-  fwRidgeRing(590, 36, 168, 0x0c1930, 0x8fa7cd, 4.2, 2.5, -8, 0.52);
-  fwRidgeRing(780, 55, 225, 0x132241, 0xb5c7e4, 9.4, 2.0, -6, 0.42);
+  // 雪山：三层连续的雪岭山脉（实心环状山体带脊状尖峰）+ 嵌在山脊上的细长雪峰锥，全部在 R≥470 以外，湖面开阔、航线不撞山
+  fwSnowRange(470, 18, 58, 21.3, 4.2, -8, 88, 0.72, 0x091524, 0x27405f, 0xb9cbe4);
+  fwSnowRange(650, 36, 112, 13.7, 3.2, -10, 120, 0.62, 0x0a1626, 0x2c4a70, 0xc9d8ec);
+  fwSnowRange(860, 62, 190, 4.2, 2.6, -12, 160, 0.54, 0x0d1c30, 0x33547c, 0xd6e2f4);
+  fwSnowRange(1120, 110, 290, 9.4, 2.0, -14, 200, 0.48, 0x12223a, 0x3b5f88, 0xdde8f8);
+  fwPeakRing(468, 22, 52, 108, 7.1, -8, 0x18294a, 0x45648f, 0x89a6cc, 0.50, 0xe2ecfa, 0.42, 0.62);
+  fwPeakRing(648, 26, 86, 172, 3.3, -10, 0x1b2e52, 0x4c6c98, 0x93aed2, 0.46, 0xe6effb, 0.40, 0.60);
+  fwPeakRing(858, 28, 120, 250, 8.6, -12, 0x1f345c, 0x5476a4, 0x9db6d8, 0.42, 0xeaf2fc, 0.38, 0.58);
 
   /* —— 哥特圣城：整体放大 1.3 倍（城堡几何单独成组 cityG），下方砌深城台 —— */
   const GY = Y0, zF = 10;
@@ -3592,30 +3793,34 @@ function buildAlpineScene() {
 
   /* —— 湖中岩石小岛 / 针叶林岬 / 小木屋村 —— */
   function alpineIslet(x, z, R, rockH, withChalet, withLamp) {
-    fwCyl(b, 'alpineDark', R * 0.70, R, rockH + 1.6, 18, x, -1.5, z);
-    fwCyl(b, 'pineMid', R * 0.675, R * 0.70, 0.65, 18, x, rockH - 0.05, z);
-    fwCyl(b, 'alpineStone', R * 0.30, R * 0.42, 0.55, 14, x + R * .18, rockH - 0.05, z - R * .12);
-    const topY = rockH + 0.55;
-    const np = 8 + Math.floor(rnd() * 5);
+    // 车削岩体：底部扎入水下 7 米，水中宽、向上两段岩阶收分（读作扎根湖中的岩岛，而不是悬空飞碟盘）
+    b.add(lathe([[R * 1.08, -7.0], [R * 1.02, -2.6], [R * 0.95, -0.4], [R * 0.86, 0.9], [R * 0.72, rockH * 0.62], [R * 0.60, rockH], [R * 0.55, rockH + 0.5], [0.01, rockH + 0.52]], 22), 'alpineDark', T(x, 0, z));
+    fwCyl(b, 'alpineStone', R * 0.88, R * 0.915, 0.55, 20, x, 0.5, z);          // 岩层色带（水线附近）
+    fwCyl(b, 'alpineStone', R * 0.67, R * 0.725, 0.5, 20, x, rockH * 0.82, z);    // 岩层色带（岩腰）
+    fwCyl(b, 'pineMid', R * 0.53, R * 0.57, 0.55, 20, x, rockH + 0.52, z);        // 草顶
+    fwCyl(b, 'alpineStone', R * 0.22, R * 0.32, 0.5, 12, x + R * .16, rockH + 0.62, z - R * .1);
+    const topY = rockH + 0.98;
+    const np = 6 + Math.floor(rnd() * 4);
     for (let k = 0; k < np; k++) {
-      const a = rnd() * TAU, rr = R * 0.56 * Math.sqrt(rnd());
-      fwPine(b, x + Math.cos(a) * rr, topY - 0.15, z + Math.sin(a) * rr, 8.2 + rnd() * 6.4, 0.8 + rnd() * 0.42);
+      const a = rnd() * TAU, rr = R * 0.46 * Math.sqrt(rnd());
+      fwPine(b, x + Math.cos(a) * rr, topY - 0.15, z + Math.sin(a) * rr, 7.6 + rnd() * 5.4, 0.78 + rnd() * 0.36);
     }
     if (withChalet) {
-      const dir = x >= 0 ? -1 : 1, hx = x + dir * R * 0.16, hz = z + R * 0.08, hb = topY - 0.25;
-      fwFB(b, 'alpineStone', 8.2, 4.6, 6.0, hx, hb, hz);
-      fwFB(b, 'alpineDark', 8.5, 1.25, 6.3, hx, hb, hz);
-      b.add(fwGableGeo(9.1, 3.4, 6.8), 'slateRoof', T(hx, hb + 4.6, hz));
-      fwFB(b, 'goldBright', 0.24, 0.24, 6.9, hx, hb + 7.85, hz);
-      const fx = hx + dir * 4.14;
-      fwWin(b, 'winClassicWarm', fx, hb + 2.4, hz - 1.65, 1.3, 2.1, dir * Math.PI / 2);
-      fwWin(b, 'winClassicWarm', fx, hb + 2.4, hz + 1.65, 1.3, 2.1, dir * Math.PI / 2);
-      fwFB(b, 'lampWarmWhite', 0.16, 0.2, 1.4, fx + dir * 0.05, hb + 4.25, hz);
+      const dir = x >= 0 ? -1 : 1, hx = x + dir * R * 0.14, hz = z + R * 0.06, hb = topY - 0.3;
+      fwFB(b, 'alpineStone', 7.4, 4.3, 5.4, hx, hb, hz);
+      fwFB(b, 'alpineDark', 7.7, 1.2, 5.7, hx, hb, hz);
+      b.add(fwGableGeo(8.3, 3.2, 6.2), 'slateRoof', T(hx, hb + 4.3, hz));
+      fwFB(b, 'goldBright', 0.24, 0.24, 6.3, hx, hb + 7.35, hz);
+      const fx = hx + dir * 3.74;
+      fwWin(b, 'winClassicWarm', fx, hb + 2.3, hz - 1.45, 1.2, 2.0, dir * Math.PI / 2);
+      fwWin(b, 'winClassicWarm', fx, hb + 2.3, hz + 1.45, 1.2, 2.0, dir * Math.PI / 2);
+      fwFB(b, 'lampWarmWhite', 0.16, 0.2, 1.3, fx + dir * 0.05, hb + 3.95, hz);
     }
-    if (withLamp) fwLampPost(b, x + (x >= 0 ? -1 : 1) * R * 0.66, topY - 0.2, z + R * 0.34, 3.4, 0.4);
-    for (let k = 0; k < 7; k++) {
+    if (withLamp) fwLampPost(b, x + (x >= 0 ? -1 : 1) * R * 0.46, topY - 0.25, z + R * 0.26, 3.2, 0.38);
+    // 岩腰台阶上的暖灯（挂在岩体上，不再浮在岛周水面）
+    for (let k = 0; k < 6; k++) {
       const a = rnd() * TAU;
-      b.add(G.sph(0.55 + rnd() * 0.5, 7, 5), 'lampGold', T(x + Math.cos(a) * R * 0.86, 0.9 + rnd() * 1.5, z + Math.sin(a) * R * 0.86));
+      b.add(G.sph(0.42 + rnd() * 0.3, 6, 5), 'lampGold', T(x + Math.cos(a) * R * 0.83, 1.35 + rnd() * 0.55, z + Math.sin(a) * R * 0.83));
     }
   }
   const isleDefs = [[34, 20, 5.0, 1], [102, 17, 4.6, 0], [170, 21, 5.6, 1], [240, 18, 4.8, 0], [304, 17, 4.4, 1]];
@@ -3626,6 +3831,32 @@ function buildAlpineScene() {
   }
   alpineIslet(-64, 398, 27, 6.6, true, true);
   alpineIslet(70, 428, 31, 7.4, true, true);
+
+  /* —— 递归深化层：玫瑰窗石辐条 / 山墙卷叶饰（crockets） / 城墙箭孔 —— */
+  for (let k = 0; k < 12; k++) {                                        // 西立面玫瑰窗 12 道石辐条 + 内环 + 花心
+    const a = k / 12 * TAU + Math.PI / 12;
+    cb.add(G.box(4.6, 0.28, 0.18), 'whiteTrim', T(Math.cos(a) * 3.95, GY + 28.3 + Math.sin(a) * 3.95, zF + 0.4, 0, 0, a));
+  }
+  cb.add(G.torus(2.0, 0.26, 6, 24), 'whiteTrim', T(0, GY + 28.3, zF + 0.4));
+  cb.add(G.sph(0.85, 10, 8), 'whiteTrim', T(0, GY + 28.3, zF + 0.44));
+  cb.add(G.sph(0.36, 8, 6), 'goldBright', T(0, GY + 28.3, zF + 0.72));
+  for (const s of [-1, 1]) for (let k = 0; k < 10; k++) {                // 南/北翼山墙小玫瑰 8 道辐条 + 花心
+    const a = k / 8 * TAU, rz0 = -24;
+    cb.add(G.box(0.16, 3.4, 0.24), 'whiteTrim', T(s * 20.32, GY + 21 + Math.cos(a) * 2.55, rz0 + Math.sin(a) * 2.55, a, 0, 0));
+  }
+  for (const s of [-1, 1]) for (let k = 0; k < 8; k++) {                // 西立面山墙两侧斜边卷叶饰
+    const t = 0.16 + k * 0.105;
+    cb.add(G.sph(0.3, 6, 5), 'whiteTrim', T(s * 8.3 * (1 - t), GY + 45.0 + 10.5 * t, zF + 1.08));
+    if (k % 2 === 1) cb.add(G.sph(0.2, 5, 4), 'goldBright', T(s * 8.3 * (1 - t) * 1.03, GY + 45.0 + 10.6 * t, zF + 1.22));
+  }
+  for (const px of [-36.5, -26, -15, -4.5, 7, 17]) {                    // 北墙外侧箭孔
+    fwWin(cb, 'winGothicCool', px, GY + 4.5, 20.97, 0.55, 1.9, 0);
+    fwWin(cb, 'winGothicCool', px, GY + 4.5, -42.97, 0.55, 1.9, Math.PI);
+  }
+  for (const s of [-1, 1]) for (const pz of [15, 4.5, -5.8, -16, -26.5, -37]) {   // 东/西墙外侧箭孔
+    fwWin(cb, 'winGothicCool', s * 42.97, GY + 4.5, pz, 0.55, 1.9, s * Math.PI / 2);
+  }
+  for (const px of [-35, -21, -7, 21, 35]) fwWin(cb, 'winGothicCool', px, GY + 4.5, -42.97, 0.55, 1.9, Math.PI);
 
   cb.build(MATS, cityG, true);
   b.build(MATS, root, true);
@@ -3679,9 +3910,17 @@ function buildManorScene() {
     const lawnMesh = new THREE.Mesh(pg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .98, metalness: 0 }));
     lawnMesh.receiveShadow = true; root.add(lawnMesh);
   }
-  fwRidgeRing(430, 14, 44, 0x09131c, 0x1a2a30, 17.9, 3.4, -6, 0);
-  fwRidgeRing(600, 24, 86, 0x0d1828, 0x263a4a, 7.7, 2.6, -7, 0);
-  fwRidgeRing(780, 34, 120, 0x111e34, 0x344a62, 12.3, 2.1, -6, 0);
+  /* —— 山谷地貌：三层实体丘陵环（近坡密林 → 中坡林带 → 远山青黛），坡脚零星村舍灯火 —— */
+  const hillNear = fwHillRing(b, 410, 8, 24, 0x0c1714, 0x243b2b, 3.1, 3.4, -5, 105, 260, 0.30);
+  fwHillRing(b, 590, 16, 46, 0x0d1a1c, 0x2a4034, 8.8, 2.8, -6, 135, 200, 0.22);
+  fwHillRing(b, 780, 28, 84, 0x121e2a, 0x33504c, 12.9, 2.2, -6, 165, 120, 0.28);
+  for (let i = 0; i < 34; i++) {
+    const th = rnd() * TAU, rr = 410 + (rnd() - 0.5) * 150;
+    const vx = Math.sin(th) * rr, vz = Math.cos(th) * rr, vy = hillNear.yAt(vx, vz);
+    if (vy < 0.6) continue;
+    b.add(G.sph(0.44, 5, 4), i % 3 ? 'lampWarmWhite' : 'lampGold', T(vx, vy + 0.9, vz));
+    b.add(G.sph(0.3, 5, 4), 'lampWarmWhite', T(vx + 2.6, vy + 0.6, vz + 1.4));
+  }
 
   /* —— 府邸石台（128 宽）、正面大台阶与前露台栏杆 —— */
   fwFB(b, 'honeyStone', 128, 1.1, 30, 0, GY, -6);           // 顶部 CY=6.5
@@ -4062,6 +4301,36 @@ function buildManorScene() {
       const a = i / 8 * TAU;
       fwLampPost(b, bx + Math.sin(a) * 10.6, 0, bz + Math.cos(a) * 10.6, 3.6, 0.4);
     }
+  }
+
+  /* —— 递归深化层：入口铁艺大门 / 檐下齿饰 / 侧翼屋脊金尖 / 前栏石瓮 —— */
+  for (const s of [-1, 1]) {
+    fwFB(b, 'whiteTrim', 1.05, 0.5, 1.05, s * 4.4, GY + 2.0, 41.6);
+    b.add(G.sph(0.34, 8, 6), 'whiteTrim', T(s * 4.4, GY + 2.9, 41.6, 0, 0, 0, 1, 1.2, 1));
+    b.add(G.sph(0.14, 6, 5), 'goldBright', T(s * 4.4, GY + 3.5, 41.6));
+  }
+  for (let k = 0; k < 9; k++) {
+    const gx = -3.55 + k * 0.888;
+    b.add(G.cyl(0.055, 0.055, 2.0, 6), 'iron', T(gx, GY + 1.05, 41.6));
+    b.add(G.cone(0.11, 0.42, 6), 'goldBright', T(gx, GY + 2.26, 41.6));
+  }
+  for (const gy of [GY + 0.55, GY + 1.85]) fwFB(b, 'iron', 8.1, 0.12, 0.12, 0, gy, 41.6);
+  for (const s of [-1, 1]) {
+    b.add(G.torus(0.62, 0.07, 5, 16), 'iron', T(s * 2.1, GY + 1.35, 41.6));
+    b.add(G.torus(0.4, 0.06, 5, 14), 'iron', T(s * 1.05, GY + 1.35, 41.6));
+  }
+  for (let dx = -13.4; dx <= 13.4; dx += 0.9) fwFB(b, 'whiteTrim', 0.46, 0.4, 0.42, dx, CY + 20.74, 5.12);
+  for (const s of [-1, 1]) {
+    for (let dx = -10.6; dx <= 10.6; dx += 1.06) fwFB(b, 'whiteTrim', 0.46, 0.38, 0.4, s * 25 + dx, CY + 14.22, 1.12);
+    for (let dx = -8.8; dx <= 8.8; dx += 1.1) fwFB(b, 'whiteTrim', 0.46, 0.36, 0.4, s * 46 + dx, CY + 18.82, 4.12);
+  }
+  for (const s of [-1, 1]) for (let k = 0; k < 7; k++) {
+    const fx = s * 25 - 7.2 + k * 2.4;
+    b.add(G.cyl(0.04, 0.11, 0.7, 5), 'goldBright', T(fx, CY + 23.05, -8));
+  }
+  for (const s of [-1, 1]) for (const ux of [12, 20, 28, 36, 43.5]) {
+    fwCyl(b, 'whiteTrim', 0.3, 0.14, 0.5, 9, s * ux, GY + 1.4, 41.6);
+    b.add(G.sph(0.3, 8, 6), 'whiteTrim', T(s * ux, GY + 2.12, 41.6, 0, 0, 0, 1, 1.15, 1));
   }
 
   /* —— 庭院与府邸泛光 —— */
