@@ -24,6 +24,16 @@ MAX_BODY = 300 * 1024
 LOCK = threading.RLock()
 LOGIN_FAILS = {}
 MAX_VERSIONS = 40
+# 画面/氛围全局参数（倍率，1.0 = 默认画面）：key, min, max, default
+LOOK_FIELDS_RNG = (
+    ('exposure', 0.6, 1.6, 1.0),
+    ('contrast', 0.0, 2.0, 1.0),
+    ('saturation', 0.0, 1.6, 1.0),
+    ('bloom', 0.0, 2.0, 1.0),
+    ('bloomThreshold', 0.6, 1.8, 1.0),
+    ('smoke', 0.0, 2.0, 1.0),
+    ('fog', 0.0, 2.0, 1.0),
+)
 
 with open(DEFAULT_PATH, 'r', encoding='utf-8') as _f:
     DEFAULT_CFG = json.load(_f)
@@ -243,6 +253,11 @@ def normalize_config(raw):
             C['scene'] = {'mode': 'castle'}
         if not isinstance(C.get('moon'), dict):
             C['moon'] = {'autoAvoid': True, 'x': -430, 'y': 468}
+        if not isinstance(C.get('look'), dict):
+            C['look'] = {k: dv for k, lo, hi, dv in LOOK_FIELDS_RNG}
+        else:
+            dl = dict(C['look'])
+            C['look'] = {k: rnd(clamp_num(dl.get(k), lo, hi, dv), 3) for k, lo, hi, dv in LOOK_FIELDS_RNG}
         return C
     # 运镜模式：旧配置没有 camera 字段时默认走新的 forwardTurn；非法值回退默认
     cam = raw.get('camera')
@@ -260,6 +275,19 @@ def normalize_config(raw):
         M['x'] = rnd(clamp_num(moon.get('x'), -520, 520, M['x']), 1)
         M['y'] = rnd(clamp_num(moon.get('y'), 220, 680, M['y']), 1)
     C['moon'] = M
+    # 画面/氛围全局参数（曝光/对比/饱和/泛光/烟雾/远雾）：缺省全 1.0（= 默认画面），逐项 clamp
+    Dlook = DEFAULT_CFG.get('look') if isinstance(DEFAULT_CFG.get('look'), dict) else {}
+    look = raw.get('look') if isinstance(raw.get('look'), dict) else {}
+    LK = {}
+    for k, lo, hi, dv in LOOK_FIELDS_RNG:
+        base = Dlook.get(k, dv)
+        try:
+            base = float(base)
+        except Exception:
+            base = dv
+        base = clamp_num(base, lo, hi, dv)
+        LK[k] = rnd(clamp_num(look.get(k), lo, hi, base) if k in look else base, 3)
+    C['look'] = LK
     t = raw.get('text')
     if isinstance(t, dict):
         C['text']['enabled'] = as_bool(t.get('enabled'), True)

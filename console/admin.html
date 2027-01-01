@@ -237,6 +237,15 @@ textarea.times:focus{border-color:rgba(255,190,110,.65)}
   .row2{grid-template-columns:1fr}
   .topbar .btn span.lblfull{display:none}
 }
+.lookGrid{display:grid;gap:11px}
+.lookRow{border:1px solid var(--line);background:rgba(5,9,22,.42);border-radius:12px;padding:9px 12px}
+.lookHead{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.lookHead b{font-size:13px}
+.lookHead em{font-style:normal;color:var(--mut);font-size:11px;flex:1;min-width:170px}
+.lookVal{font-variant-numeric:tabular-nums;color:var(--gold);font-size:12px}
+.lookRow input[type=range]{width:100%;margin-top:7px;accent-color:var(--gold)}
+.lookBtns{margin-top:11px;display:flex;gap:8px}
+.lookResetHint{color:var(--mut);font-size:11px;align-self:center}
 </style>
 </head>
 <body>
@@ -275,11 +284,13 @@ textarea.times:focus{border-color:rgba(255,190,110,.65)}
         <button class="tab" data-tab="fw">烟花编排 <span class="cnt" id="cntFw"></span></button>
         <button class="tab" data-tab="motion">运镜 <span class="cnt" id="cntMotion"></span></button>
         <button class="tab" data-tab="scene">场景 <span class="cnt" id="cntScene"></span></button>
+        <button class="tab" data-tab="look">画面 <span class="cnt" id="cntLook"></span></button>
       </div>
       <div id="panelText"></div>
       <div id="panelFw" class="hidden"></div>
       <div id="panelMotion" class="hidden"></div>
       <div id="panelScene" class="hidden"></div>
+      <div id="panelLook" class="hidden"></div>
       <div class="note" id="metaLine" style="text-align:center;margin-top:18px"></div>
     </section>
 
@@ -375,6 +386,16 @@ function normSceneMode(v) {
   if (s === 'french' || s === 'chateau' || s === 'manor' || s.includes('庄园') || s.includes('法式')) return 'manor';
   return 'castle';
 }
+/* 画面 / 氛围全局参数：作用在整幅画面上的后期与大气，不受文字、烟花编排、运镜与场景切换影响；全部是倍率，100% = 默认画面基准 */
+const LOOK_FIELDS = [
+  { id: 'exposure', name: '曝光 / 明暗', desc: '整幅画面的亮度倍率（100% = 各场景内置曝光）', min: 0.6, max: 1.6, step: 0.01, def: 1, fmt: v => Math.round(v * 100) + '%' },
+  { id: 'contrast', name: '对比度', desc: '调色对比度强度倍率；调低更平更灰，调高更硬', min: 0, max: 2, step: 0.01, def: 1, fmt: v => Math.round(v * 100) + '%' },
+  { id: 'saturation', name: '饱和度', desc: '色彩饱和倍率；0% = 黑白', min: 0, max: 1.6, step: 0.01, def: 1, fmt: v => Math.round(v * 100) + '%' },
+  { id: 'bloom', name: '泛光强度 Bloom', desc: '烟花高光晕开的强度倍率', min: 0, max: 2, step: 0.01, def: 1, fmt: v => Math.round(v * 100) + '%' },
+  { id: 'bloomThreshold', name: '泛光阈值（去白）', desc: '越高越不容易发白；100% 为新默认（比上一版更去白，上一版约相当于 90%），齐放发白可再提到 110%–130%', min: 0.6, max: 1.8, step: 0.01, def: 1, fmt: v => Math.round(v * 100) + '%' },
+  { id: 'smoke', name: '硝烟 / 去雾', desc: '烟花薄烟浓度倍率；0% = 完全无烟（去雾）；120% ≈ 上一版默认强度，默认 100% 已比上一版更淡', min: 0, max: 2, step: 0.01, def: 1, fmt: v => Math.round(v * 100) + '%' },
+  { id: 'fog', name: '场景远雾', desc: '环境雾（远处山湖/城市）浓度倍率；0% = 无远雾', min: 0, max: 2, step: 0.01, def: 1, fmt: v => Math.round(v * 100) + '%' }
+];
 function ensureViewCfg(c) {
   if (!c || typeof c !== 'object') return c;
   if (!c.camera || typeof c.camera !== 'object') c.camera = {};
@@ -385,6 +406,12 @@ function ensureViewCfg(c) {
   if (typeof c.moon.autoAvoid !== 'boolean') c.moon.autoAvoid = true;
   let mx = Number(c.moon.x); c.moon.x = isFinite(mx) ? Math.max(-520, Math.min(520, mx)) : -430;
   let my = Number(c.moon.y); c.moon.y = isFinite(my) ? Math.max(220, Math.min(680, my)) : 468;
+  if (!c.look || typeof c.look !== 'object') c.look = {};
+  LOOK_FIELDS.forEach(f => {
+    const rv = c.look[f.id];
+    const v = (rv === null || rv === undefined || rv === '') ? NaN : Number(rv);
+    c.look[f.id] = isFinite(v) ? Math.max(f.min, Math.min(f.max, v)) : f.def;
+  });
   return c;
 }
 
@@ -790,6 +817,7 @@ function renderAll() {
   renderFireworks();
   renderMotion();
   renderScene();
+  renderLook();
   const n = cfg.text.lines.length;
   $('#cntText').textContent = cfg.text.enabled ? (n + ' 行') : '无文字版';
   $('#cntFw').textContent = (cfg.fireworks.rounds.length + ' 轮齐放');
@@ -986,6 +1014,32 @@ function renderFireworks() {
   renderRounds();
 }
 
+/* ---------- 渲染：画面 / 氛围（全局） ---------- */
+function lookChangedCount() {
+  if (!cfg || !cfg.look) return 0;
+  return LOOK_FIELDS.filter(f => Math.abs(Number(cfg.look[f.id]) - f.def) > 1e-6).length;
+}
+function renderLookCount() {
+  const cnt = $('#cntLook'); if (!cnt) return;
+  const n = lookChangedCount();
+  cnt.textContent = n ? (n + ' 项调整') : '默认';
+}
+function renderLook() {
+  const box = $('#panelLook'); if (!box || !cfg) return;
+  ensureViewCfg(cfg);
+  const L = cfg.look;
+  let h = '<section class="card"><div class="card-h"><h2>画面 / 氛围（全局）</h2><small>作用在整幅画面上的全局后期与大气参数，不受文字、烟花编排、运镜与场景切换影响（换场景也沿用同一套）。拖动滑块右侧预览会自动刷新，保存后公网页生效</small></div><div class="lookGrid">';
+  LOOK_FIELDS.forEach(f => {
+    const v = Number(L[f.id]);
+    h += '<div class="lookRow"><div class="lookHead"><b>' + esc(f.name) + '</b><em>' + esc(f.desc) + '</em><span class="lookVal" data-lookval="' + f.id + '">' + f.fmt(v) + '</span></div>' +
+      '<input type="range" min="' + f.min + '" max="' + f.max + '" step="' + f.step + '" value="' + esc(v) + '" data-look="' + f.id + '"></div>';
+  });
+  h += '</div><div class="lookBtns"><button type="button" class="btn tiny" data-action="resetLook">恢复默认（全部 100%）</button><span class="lookResetHint">默认 100% = 新基准：硝烟比上一版淡、去白更强（硝烟 120% / 泛光阈值 90% ≈ 上一版）</span></div>' +
+    '<div class="note">调参参考：齐放时觉得发白 → 把「硝烟 / 去雾」降到 30%–60%，或把「泛光阈值」提到 110%–130%；整体偏暗 → 提高「曝光」到 105%–115%；想要更干净通透 → 降「硝烟」+ 降「泛光强度」；想要更有雾中氛围 → 提高「硝烟」或「场景远雾」。硝烟 120% 或泛光阈值 90% 约为上一版默认观感。</div></section>';
+  box.innerHTML = h;
+  renderLookCount();
+}
+
 /* ---------- 渲染：运镜与月亮 ---------- */
 function renderMotion() {
   const box = $('#panelMotion'); if (!box || !cfg) return;
@@ -1050,6 +1104,17 @@ function renderRounds() {
 /* ---------- 事件：输入绑定 ---------- */
 document.addEventListener('input', e => {
   const el = e.target; if (!cfg) return;
+  if (el.dataset.look) {
+    const f = LOOK_FIELDS.find(x => x.id === el.dataset.look); if (!f) return;
+    const v = Number(el.value); if (!isFinite(v)) return;
+    if (!cfg.look) cfg.look = {};
+    cfg.look[f.id] = v;
+    const valEl = document.querySelector('[data-lookval="' + f.id + '"]');
+    if (valEl) valEl.textContent = f.fmt(v);
+    renderLookCount();
+    afterAnyChange();
+    return;
+  }
   if (el.dataset.path) {
     const p = el.dataset.path;
     let v;
@@ -1346,6 +1411,14 @@ document.addEventListener('click', async e => {
       toast('场景已切换为「' + o.name + '」，正在刷新右侧预览');
       afterAnyChange();
     }
+    else if (act === 'resetLook') {
+      if (!cfg.look) cfg.look = {};
+      LOOK_FIELDS.forEach(f => cfg.look[f.id] = f.def);
+      renderLook();
+      updateDirty();
+      toast('画面参数已恢复默认（全部 100%）');
+      afterAnyChange();
+    }
     else if (act === 'toggleStage') { document.body.classList.toggle('show-stage'); }
     else if (act === 'resetAll') await resetAll();
     else if (act === 'openVersions') await openVersions();
@@ -1370,6 +1443,7 @@ $('.tabs').addEventListener('click', e => {
   $('#panelFw').classList.toggle('hidden', tab !== 'fw');
   $('#panelMotion').classList.toggle('hidden', tab !== 'motion');
   $('#panelScene').classList.toggle('hidden', tab !== 'scene');
+  $('#panelLook').classList.toggle('hidden', tab !== 'look');
 });
 
 /* ---------- 保存 / 重置 / 版本 / 密码 ---------- */

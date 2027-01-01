@@ -3,6 +3,15 @@
   "camera": {
     "mode": "forwardTurn"
   },
+  "look": {
+    "exposure": 1,
+    "contrast": 1,
+    "saturation": 1,
+    "bloom": 1,
+    "bloomThreshold": 1,
+    "smoke": 1,
+    "fog": 1
+  },
   "scene": {
     "mode": "castle"
   },
@@ -18,52 +27,279 @@
         "id": "digits",
         "enabled": true,
         "text": "2027",
-        "x": 0, "y": 160, "z": -62,
-        "width": 236, "height": 60,
-        "start": 1.45, "mode": "volley", "gap": 0.46, "rise": 1.42,
+        "x": 0,
+        "y": 160,
+        "z": -62,
+        "width": 236,
+        "height": 60,
+        "start": 1.45,
+        "mode": "volley",
+        "gap": 0.46,
+        "rise": 1.42,
         "font": "900 258px \"Times New Roman\", Georgia, \"Noto Serif SC\", serif",
-        "strokeW": 0, "step": 3, "sizeLo": 0.95, "sizeHi": 1.65,
-        "colors": [[3.5, 2.1, 0.8], [3.4, 0.85, 1.9], [0.85, 2.2, 3.3], [3.8, 1.8, 0.55]],
-        "rockets": [[-98, 44], [-32, 52], [32, 54], [100, 44]],
+        "strokeW": 0,
+        "step": 3,
+        "sizeLo": 0.95,
+        "sizeHi": 1.65,
+        "colors": [
+          [
+            3.5,
+            2.1,
+            0.8
+          ],
+          [
+            3.4,
+            0.85,
+            1.9
+          ],
+          [
+            0.85,
+            2.2,
+            3.3
+          ],
+          [
+            3.8,
+            1.8,
+            0.55
+          ]
+        ],
+        "rockets": [
+          [
+            -98,
+            44
+          ],
+          [
+            -32,
+            52
+          ],
+          [
+            32,
+            54
+          ],
+          [
+            100,
+            44
+          ]
+        ],
         "heartScale": 0.6,
-        "rs": 40, "ghostsHead": 9,
-        "jX": 2.5, "jZ": 2, "jT": 0.35, "jV": 1.6, "trailVy": [-2.6, 0.4],
-        "sparkHeadLife": 0.26, "sparkHeadSize": 2.5,
-        "trailLife": [0.5, 0.95], "trailSize": [1.35, 1.8],
-        "rocketHead": [9.5, 7.6, 4.4], "rocketTrail": [4.6, 2.6, 1.0],
+        "rs": 40,
+        "ghostsHead": 9,
+        "jX": 2.5,
+        "jZ": 2,
+        "jT": 0.35,
+        "jV": 1.6,
+        "trailVy": [
+          -2.6,
+          0.4
+        ],
+        "sparkHeadLife": 0.26,
+        "sparkHeadSize": 2.5,
+        "trailLife": [
+          0.5,
+          0.95
+        ],
+        "trailSize": [
+          1.35,
+          1.8
+        ],
+        "rocketHead": [
+          9.5,
+          7.6,
+          4.4
+        ],
+        "rocketTrail": [
+          4.6,
+          2.6,
+          1.0
+        ],
         "shellDeath": 0.95,
-        "narrowSx": 0.69, "narrowDx": 0, "padX": 4, "padY": 5
+        "narrowSx": 0.69,
+        "narrowDx": 0,
+        "padX": 4,
+        "padY": 5
       }
     ]
   },
   "fireworks": {
     "seed": 90417,
     "palettes": null,
-    "clearance": { "grow": 1.0, "core": 0.58 },
-    "opening": { "count": 22, "scaleLo": 1.02, "scaleHi": 1.26, "span": 0.35 },
+    "clearance": {
+      "grow": 1.0,
+      "core": 0.58
+    },
+    "opening": {
+      "count": 22,
+      "scaleLo": 1.02,
+      "scaleHi": 1.26,
+      "span": 0.35
+    },
     "rounds": [
-      { "t": 4.30, "outer": 11, "big": 4, "front": 2, "span": 0.42 },
-      { "t": 5.58, "outer": 11, "big": 4, "front": 2, "span": 0.42 },
-      { "t": 6.90, "outer": 12, "big": 4, "front": 2, "span": 0.46 }
+      {
+        "t": 4.3,
+        "outer": 11,
+        "big": 4,
+        "front": 2,
+        "span": 0.42
+      },
+      {
+        "t": 5.58,
+        "outer": 11,
+        "big": 4,
+        "front": 2,
+        "span": 0.42
+      },
+      {
+        "t": 6.9,
+        "outer": 12,
+        "big": 4,
+        "front": 2,
+        "span": 0.46
+      }
     ],
     "scales": {
-      "outer": [1.06, 1.30], "big": [1.02, 1.22], "front": [0.86, 1.04],
-      "stream": [0.98, 1.22],
-      "centerBig": [0.94, 1.14], "centerFront": [0.82, 1.0], "centerMid": [0.88, 1.06],
-      "willow": 1.24, "trigger": [1.0, 1.24]
+      "outer": [
+        1.06,
+        1.3
+      ],
+      "big": [
+        1.02,
+        1.22
+      ],
+      "front": [
+        0.86,
+        1.04
+      ],
+      "stream": [
+        0.98,
+        1.22
+      ],
+      "centerBig": [
+        0.94,
+        1.14
+      ],
+      "centerFront": [
+        0.82,
+        1.0
+      ],
+      "centerMid": [
+        0.88,
+        1.06
+      ],
+      "willow": 1.24,
+      "trigger": [
+        1.0,
+        1.24
+      ]
     },
-    "stream": { "enabled": true, "times": [0.62, 0.90, 1.18, 1.46, 1.74, 2.02, 2.30, 2.58, 2.86, 3.14, 3.42, 3.70, 3.98, 4.92, 5.20, 6.22, 6.50, 7.62, 8.02, 8.46] },
+    "stream": {
+      "enabled": true,
+      "times": [
+        0.62,
+        0.9,
+        1.18,
+        1.46,
+        1.74,
+        2.02,
+        2.3,
+        2.58,
+        2.86,
+        3.14,
+        3.42,
+        3.7,
+        3.98,
+        4.92,
+        5.2,
+        6.22,
+        6.5,
+        7.62,
+        8.02,
+        8.46
+      ]
+    },
     "center": {
       "enabled": true,
-      "times": [0.10, 0.30, 0.52, 0.86, 1.24, 1.62, 2.00, 2.38, 2.78, 3.18, 3.58, 4.00, 4.88, 5.06, 6.12, 6.34, 7.50, 7.82, 8.20, 8.62],
-      "limit": { "nxMax": 0.80, "nyMin": -0.45, "nyMax": 0.48 },
+      "times": [
+        0.1,
+        0.3,
+        0.52,
+        0.86,
+        1.24,
+        1.62,
+        2.0,
+        2.38,
+        2.78,
+        3.18,
+        3.58,
+        4.0,
+        4.88,
+        5.06,
+        6.12,
+        6.34,
+        7.5,
+        7.82,
+        8.2,
+        8.62
+      ],
+      "limit": {
+        "nxMax": 0.8,
+        "nyMin": -0.45,
+        "nyMax": 0.48
+      },
       "ranges": {
-        "k0": { "x": [34, 190], "y": [92, 170], "z": [-190, -60] },
-        "k1": { "x": [32, 162], "y": [44, 128], "z": [8, 86] },
-        "k2": { "x": [-82, 82], "y": [86, 162], "z": [-162, -56] }
+        "k0": {
+          "x": [
+            34,
+            190
+          ],
+          "y": [
+            92,
+            170
+          ],
+          "z": [
+            -190,
+            -60
+          ]
+        },
+        "k1": {
+          "x": [
+            32,
+            162
+          ],
+          "y": [
+            44,
+            128
+          ],
+          "z": [
+            8,
+            86
+          ]
+        },
+        "k2": {
+          "x": [
+            -82,
+            82
+          ],
+          "y": [
+            86,
+            162
+          ],
+          "z": [
+            -162,
+            -56
+          ]
+        }
       }
     },
-    "willow": { "enabled": true, "t": 7.42, "count": 2 },
-    "trigger": { "count": 26, "centerCount": 14, "scaleLo": 1.0, "scaleHi": 1.24 }
+    "willow": {
+      "enabled": true,
+      "t": 7.42,
+      "count": 2
+    },
+    "trigger": {
+      "count": 26,
+      "centerCount": 14,
+      "scaleLo": 1.0,
+      "scaleHi": 1.24
+    }
   }
 }
