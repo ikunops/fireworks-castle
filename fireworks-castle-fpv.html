@@ -717,15 +717,20 @@ const IS_MOBILE_DEVICE = isTouchDevice && ((window.matchMedia && window.matchMed
 /* —— 画质预算档「省着花」：手机/平板走省电中档，桌面高档；实时掉帧再由自适应分辨率兜底 —— */
 const QLT = {
   tier: IS_MOBILE_DEVICE ? 'mobile' : 'desktop',
-  dprCap: IS_MOBILE_DEVICE ? 1.25 : 1.5,      // 内部分辨率上限（原 1.5 → 手机 1.25）
+  dprCap: IS_MOBILE_DEVICE ? 1.25 : 2.0,      // 内部分辨率上限：手机 1.25（省着花），桌面放开到 2.0（帧率自适应仍兜底）
   bloomScale: IS_MOBILE_DEVICE ? 0.5 : 1.0,   // 手机 Bloom 半分辨率（填充降到 1/4）
-  reflectW: IS_MOBILE_DEVICE ? 1024 : 1536,   // 水面反射贴图（原 1536×768 / 2048×1024）
-  reflectH: IS_MOBILE_DEVICE ? 512 : 768,
-  shadow: IS_MOBILE_DEVICE ? 1024 : 1536,     // 静态阴影贴图（原 1024 / 2048），且只烘一次
+  reflectW: IS_MOBILE_DEVICE ? 1024 : 2048,   // 水面反射贴图：手机 1024×512，桌面 2048×1024
+  reflectH: IS_MOBILE_DEVICE ? 512 : 1024,
+  shadow: IS_MOBILE_DEVICE ? 1024 : 2048,     // 静态阴影贴图：手机 1024，桌面 2048，且只烘一次
   sparkGhost: IS_MOBILE_DEVICE ? 0.5 : 1.0,   // 粒子拖尾鬼影折半：压轴加色 overdraw 约减半
   smokePuff: IS_MOBILE_DEVICE ? 0.6 : 1.0,    // 烟雾团数量 ×0.6
   lightKeep: IS_MOBILE_DEVICE ? 12 : 24,      // 手机只保留最亮的 12 盏静态点光源（其余移除并略微补偿亮度）
   dynMin: IS_MOBILE_DEVICE ? 0.72 : 0.8,      // 自适应分辨率下限
+  // —— 桌面高档专属：不再省着花，深挖递归细节 + 补齐缺失效果（手机档这些全部关闭，保持原预算不变） ——
+  extraDetail: !IS_MOBILE_DEVICE,  // 递归细化：窗棂/滴水/牛腿/冰棱/氛围微粒 + 做旧/泥浆/积雪 GLSL + 泥浆遮罩贴图
+  ssao: !IS_MOBILE_DEVICE,         // 环境光遮蔽 SSAO（复用主 RenderPass 深度，零额外场景渲染）
+  godRays: !IS_MOBILE_DEVICE,      // 体积光：月光径向 god-ray 散射
+  motionBlur: !IS_MOBILE_DEVICE,   // 运动模糊：相机旋转重投影多采样（全屏方向模糊）
 };
 let rot90 = false;
 let VIEW_W = window.innerWidth, VIEW_H = window.innerHeight;
@@ -833,6 +838,43 @@ const roofTex = makeCanvasTex(512, 512, (g, w, h) => {
   }
   for (let i = 0; i < 5000; i++) { g.fillStyle = r() > 0.5 ? 'rgba(0,0,0,.06)' : 'rgba(255,255,255,.07)'; g.fillRect(r() * w, r() * h, 1 + r() * 2, 1 + r() * 2); }
 }, { repeat: [2.8, 2.8] });
+
+// —— 泥浆 / 水渍遮罩贴图（程序化生成）：R=大块泥斑、G=细碎泥点、B=竖向流痕；桌面高档的石材做旧 / 泥浆混合用
+const fwMudMaskTex = makeCanvasTex(256, 256, (g, w, h) => {
+  const r = mulberry32(7719);
+  g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+  g.globalCompositeOperation = 'lighter';
+  // 大块泥斑（R）
+  for (let i = 0; i < 120; i++) {
+    const x = r() * w, y = r() * h, rad = 10 + r() * 42, a = 0.08 + r() * 0.28;
+    for (const ox of [-w, 0, w]) for (const oy of [-h, 0, h]) {
+      if (x + ox + rad < 0 || x + ox - rad > w || y + oy + rad < 0 || y + oy - rad > h) continue;
+      const gr = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, rad);
+      gr.addColorStop(0, 'rgba(255,0,0,' + a.toFixed(3) + ')'); gr.addColorStop(1, 'rgba(255,0,0,0)');
+      g.fillStyle = gr; g.fillRect(x + ox - rad, y + oy - rad, rad * 2, rad * 2);
+    }
+  }
+  // 细碎泥点 / 水渍（G）
+  for (let i = 0; i < 2600; i++) {
+    const x = r() * w, y = r() * h, sz = 0.7 + r() * 2.4, a = 0.15 + r() * 0.55;
+    g.fillStyle = 'rgba(0,255,0,' + a.toFixed(3) + ')';
+    g.fillRect(x, y, sz, sz);
+    if (x + sz > w) g.fillRect(x - w, y, sz, sz);
+    if (y + sz > h) g.fillRect(x, y - h, sz, sz);
+  }
+  // 竖向流痕（B）
+  for (let i = 0; i < 90; i++) {
+    const x = r() * w, y = r() * h, len = 20 + r() * 60, ww = 1 + r() * 3;
+    const gr = g.createLinearGradient(0, y, 0, y + len);
+    gr.addColorStop(0, 'rgba(0,0,255,0)');
+    gr.addColorStop(0.3, 'rgba(0,0,255,' + (0.2 + r() * 0.5).toFixed(3) + ')');
+    gr.addColorStop(1, 'rgba(0,0,255,0)');
+    g.fillStyle = gr; g.fillRect(x, y, ww, len);
+    if (x + ww > w) g.fillRect(x - w, y, ww, len);
+  }
+  g.globalCompositeOperation = 'source-over';
+}, { srgb: false });
+fwMudMaskTex.wrapS = fwMudMaskTex.wrapT = THREE.RepeatWrapping;
 
 // —— 法线贴图 / 粗糙度贴图：直接由上面两张程序化颜色贴图的高度/明暗推导，保证砖缝、瓦片与颜色严丝合缝
 function makeNormalRoughMaps(srcTex, repeat, opt) {
@@ -2730,6 +2772,7 @@ Object.assign(MATS, {
   fountainSpray: new THREE.MeshBasicMaterial({ color: hdr(1.15, 1.55, 2.05), transparent: true, opacity: .42, blending: THREE.AdditiveBlending, depthWrite: false }),
   gothicStone: stoneMat(0xd9cfba, { roughness: .9, metalness: .02, emissive: 0x191510, emissiveIntensity: .05 }),
   gothicDark:  stoneMat(0x8b8172, { roughness: .96, metalness: .02 }),
+  ice:         std({ color: 0xbfe0ff, roughness: 0.22, metalness: 0.05, transparent: true, opacity: 0.82, emissive: 0x18293a, emissiveIntensity: 0.35 }),
   winGothic: new THREE.MeshBasicMaterial({ map: gothicWinTex, color: hdr(1.85, 1.42, 0.86), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
   winGothicCool: new THREE.MeshBasicMaterial({ map: gothicWinTex, color: hdr(0.86, 1.12, 1.5), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
   roseGlass: new THREE.MeshBasicMaterial({ map: roseGlassTex, color: hdr(1.55, 1.3, 1.0), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
@@ -2742,6 +2785,91 @@ Object.assign(MATS, {
   flagWhite: std({ color: 0xeeeae0, roughness: .7, emissive: 0x2a2a28, emissiveIntensity: .3 }),
   flagRed: std({ color: 0xb5372f, roughness: .7, emissive: 0x300b09, emissiveIntensity: .35 }),
 });
+
+/* =========================================================================
+   7.9.0b 桌面高档专属：程序化做旧 / 泥浆 / 积雪 GLSL 递归细节
+   - 多尺度 fbm 斑驳 + 雨痕流挂 + 泥浆遮罩贴图（大块泥斑/细点/流痕）+ 低处泥苔带
+   - 雪峰场景（alpine）额外给朝上的屋面/石面挂积雪
+   - 用世界坐标与法线做种子：每段墙、每片屋面、每栋楼纹理天然不同（同质化也有细微差别）
+   手机档完全不安装这些 shader，保持原预算不变。
+   ========================================================================= */
+function installDesktopWeathering() {
+  if (!QLT.extraDetail) return;
+  const snow = SCENE_MODE === 'alpine';
+  const mudBase = SCENE_MODE === 'manor' ? 6.2 : SCENE_MODE === 'guiyang' ? 5.6 : SCENE_MODE === 'castle' ? 1.5 : 0.0;
+  const NOISE = `
+    float fwHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+    float fwNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(fwHash(i), fwHash(i + vec2(1.0, 0.0)), f.x), mix(fwHash(i + vec2(0.0, 1.0)), fwHash(i + vec2(1.0, 1.0)), f.x), f.y); }
+    float fwFbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * fwNoise(p); p = p * 2.03 + vec2(11.7, 5.3); a *= 0.5; } return s; }
+  `;
+  const SNOW = snow ? `
+          // 雪峰：朝上的屋面 / 石面挂积雪（法线 + 多尺度噪声咬出破碎雪线）
+          float sn = smoothstep(0.28, 0.74, wn.y + (fwFbm(vec2(tx, vWPos.z) * 0.085 + 1.7) - 0.5) * 0.44);
+          float cap = sn * (0.60 + 0.40 * fwFbm(vec2(vWPos.x, vWPos.z) * 0.33));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.86, 0.95), cap * 0.85);
+          roughnessFactor = mix(roughnessFactor, 0.62, cap * 0.85);
+  ` : '';
+  const STONE_BODY = `
+        {
+          vec3 wn = normalize(vWNrm);
+          float tx = abs(wn.x) > abs(wn.z) ? vWPos.z : vWPos.x;
+          float ty = vWPos.y;
+          float fwMac = fwFbm(vec2(tx, ty) * 0.055 + 3.7);
+          float fwMid = fwFbm(vec2(tx, ty) * 0.21 + 9.1);
+          float fwFine = fwNoise(vec2(tx, ty) * 1.9 + 1.3);
+          float vert = 1.0 - smoothstep(0.55, 0.9, abs(wn.y));
+          float tone = 0.93 + (fwMac - 0.5) * 0.24 + (fwMid - 0.5) * 0.16 + (fwFine - 0.5) * 0.06;
+          diffuseColor.rgb *= tone;
+          float streak = fwNoise(vec2(tx * 0.65, 1.7)) * 0.55 + fwNoise(vec2(tx * 2.1 + 4.0, 4.3)) * 0.45;
+          float rain = smoothstep(0.58, 0.92, streak) * vert;
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.80, 0.85, 0.93), rain * 0.50);
+          roughnessFactor = clamp(roughnessFactor * (0.88 + 0.26 * fwMid + 0.10 * fwFine) + rain * 0.12, 0.05, 1.0);
+          // 泥浆 / 水渍 / 青苔：泥浆遮罩贴图三通道 × 世界高度带
+          vec2 mu1 = vec2(tx * 0.052, ty * 0.066);
+          vec2 mu2 = vec2(tx * 0.147 + 0.37, ty * 0.181 + 0.21);
+          vec4 md1 = texture2D(uMudTex, mu1);
+          vec4 md2 = texture2D(uMudTex, mu2);
+          float mudPat = md1.r * 0.62 + md2.r * 0.28 + md1.g * 0.10;
+          float low = 1.0 - smoothstep(${(mudBase - 0.4).toFixed(2)}, ${(mudBase + 3.0).toFixed(2)}, ty);
+          float mud = smoothstep(0.38, 0.76, mudPat) * (low * 0.82 + 0.10 * (1.0 - smoothstep(0.1, 0.7, wn.y)) * smoothstep(0.55, 0.85, md2.b));
+          mud = clamp(mud, 0.0, 0.82);
+          vec3 mudCol = mix(vec3(0.15, 0.13, 0.10), vec3(0.075, 0.10, 0.065), fwNoise(vec2(tx, ty) * 0.8 + 2.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, mudCol, mud);
+          roughnessFactor = clamp(mix(roughnessFactor, 0.93, mud), 0.05, 1.0);
+          ${SNOW}
+        }`;
+  const ROOF_BODY = `
+        {
+          vec3 wn = normalize(vWNrm);
+          float tx = abs(wn.x) > abs(wn.z) ? vWPos.z : vWPos.x;
+          float ty = vWPos.y;
+          float rwet = fwFbm(vec2(tx, ty) * 0.17 + 5.0);
+          float rmid = fwFbm(vec2(tx * 0.55, ty * 1.1) + 2.3);
+          diffuseColor.rgb *= 0.86 + 0.26 * rwet + 0.10 * rmid;
+          float moss = smoothstep(0.58, 0.86, fwFbm(vec2(tx * 0.42, ty * 0.75) + 6.1)) * (1.0 - smoothstep(0.55, 0.9, abs(wn.y)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.07, 0.105, 0.065), moss * 0.42);
+          roughnessFactor = clamp(roughnessFactor * (0.82 + 0.36 * rwet) + moss * 0.15, 0.05, 1.0);
+          ${SNOW}
+        }`;
+  function patch(mat, tag, kind) {
+    if (!mat || !mat.isMeshStandardMaterial) return;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uMudTex = { value: fwMudMaskTex };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNrm;')
+        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  vWNrm = normalize(mat3(modelMatrix) * objectNormal);')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNrm; uniform sampler2D uMudTex;\n' + NOISE)
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>' + (kind === 'roof' ? ROOF_BODY : STONE_BODY));
+    };
+    mat.customProgramCacheKey = () => 'fwWeather_' + tag + (snow ? '_alpine' : '');
+  }
+  ['stonePink', 'stoneCream', 'stoneIvory', 'stoneTrim', 'stoneGrey', 'whiteStone', 'whiteTrim', 'whiteWarm', 'ivoryStone', 'honeyStone', 'alpineStone', 'alpineDark', 'roseStone', 'gothicStone', 'gothicDark'].forEach(k => patch(MATS[k], k, 'stone'));
+  ['roofBlue', 'roofViolet', 'roofTeal', 'roofRuby', 'slateRoof', 'slateDark', 'copperRoof', 'tileRed', 'tileOrange'].forEach(k => patch(MATS[k], k, 'roof'));
+}
+installDesktopWeathering();
 
 // 四边收分台体（法式孟莎屋顶 / 塔座 / 基座）：世界坐标底部在 y=0，水平居中
 function fwFrustumGeo(wB, dB, wT, dT, h) {
@@ -3066,16 +3194,31 @@ function gyInstallWebGL() {
       return mix(mix(gyHash(i), gyHash(i + vec2(1.0, 0.0)), f.x), mix(gyHash(i + vec2(0.0, 1.0)), gyHash(i + vec2(1.0, 1.0)), f.x), f.y); }
     float gyFbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * gyNoise(p); p = p * 2.03 + vec2(11.7, 5.3); a *= 0.5; } return s; }
   `;
+  // 桌面高档追加：泥浆 / 水渍遮罩贴图 × 低处高度带（手机档 GY_MUD 为空字符串，不增加任何采样）
+  const GY_MUD = QLT.extraDetail ? `
+          {
+            vec2 mu = vec2(tx * 0.060, ty * 0.075);
+            vec4 m1 = texture2D(uMudTex, mu);
+            vec4 m2 = texture2D(uMudTex, vec2(mu.x * 2.1 + 0.37, mu.y * 2.3 + 0.19));
+            float mudPat = m1.r * 0.60 + m2.r * 0.30 + m1.g * 0.10;
+            float low = 1.0 - smoothstep(5.5, 9.2, vGyW.y);
+            float mud = clamp(smoothstep(0.40, 0.76, mudPat) * low * 0.62 + smoothstep(0.55, 0.85, m2.b) * low * 0.12 * vert, 0.0, 0.75);
+            vec3 mudCol = mix(vec3(0.17, 0.145, 0.10), vec3(0.08, 0.105, 0.065), gyNoise(vec2(tx, ty) * 0.9 + 2.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, mudCol, mud);
+            roughnessFactor = clamp(mix(roughnessFactor, 0.92, mud), 0.05, 1.0);
+          }` : '';
+  const GY_MUD_DECL = QLT.extraDetail ? 'uniform sampler2D uMudTex;\n' : '';
   // 1) 石材：石砌灰缝 + 逐块明暗 + 斑驳 + 竖向雨痕（baiStone / baiTrim / marble）
   function installStone(mat, J, A, S, CH, BW, tag) {
     if (!mat) return;
     mat.onBeforeCompile = (shader) => {
+      if (GY_MUD) shader.uniforms.uMudTex = { value: fwMudMaskTex };
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vGyW; varying vec3 vGyN;')
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  vGyN = normalize(mat3(modelMatrix) * objectNormal);')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vGyW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vGyW; varying vec3 vGyN;\n' + NOISE)
+        .replace('#include <common>', '#include <common>\nvarying vec3 vGyW; varying vec3 vGyN;\n' + NOISE + GY_MUD_DECL)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         {
           vec3 wn = normalize(vGyN);
@@ -3102,9 +3245,10 @@ function gyInstallWebGL() {
           diffuseColor.rgb *= mott;
           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.86, 0.90, 0.99), stain * 1.4);
           roughnessFactor = clamp(roughnessFactor * (0.90 + 0.25 * gyFbm(vec2(tx, ty) * 0.6)) + stain * 0.35, 0.05, 1.0);
+          ${GY_MUD}
         }`);
     };
-    mat.customProgramCacheKey = () => 'gyStone_' + tag;
+    mat.customProgramCacheKey = () => 'gyStone_' + tag + (GY_MUD ? '_dm' : '');
   }
   installStone(MATS.baiStone, 0.22, 0.16, 0.20, 1.25, 2.9, 'baiStone');
   installStone(MATS.baiTrim,  0.10, 0.10, 0.12, 1.6, 3.6, 'baiTrim');
@@ -3233,6 +3377,12 @@ function buildGuiyangScene() {
     else if (hood === 2) fwFB(b, 'baiTrim', w * 0.9, 0.4, 0.46, x, y + h / 2 + 0.5, zf + 0.06);
     fwFB(b, 'baiTrim', 0.13, h, 0.18, x, y - h / 2, z + 0.03);
     for (let k = 1; k <= 3; k++) fwFB(b, 'baiTrim', w, 0.12, 0.16, x, y - h / 2 + k * h / 4, z + 0.03);
+    if (QLT.extraDetail) {
+      fwFB(b, 'baiTrim', w + 1.5, 0.16, 0.92, x, y - h / 2 - 0.80, zf + 0.14);                          // 外挑窗台滴水线脚
+      for (const s2 of [-1, 1]) fwFB(b, 'baiTrim', 0.18, 0.62, 0.34, x + s2 * (w / 2 + 0.62), y - h / 2 - 0.42, zf + 0.12); // 牛腿托座
+      fwFB(b, 'baiTrim', 0.30, 0.30, 0.22, x, y + h / 2 + 0.06, zf + 0.14);                            // 窗楣拱心石
+      fwFB(b, 'gold', 0.20, 0.20, 0.14, x, y + h / 2 + 0.56, zf + 0.18);                               // 窗楣金色小饰
+    }
   }
   // —— 递归子模块「侧/背立面单窗 gyWinSide」：与正面 gyWin 同一规格（石套+窗台滴水+窗楣山花+窗棂），可朝任意方向
   function gyWinSide(x, y, z, w, h, ry, warm, hood) {
@@ -3251,6 +3401,12 @@ function buildGuiyangScene() {
     for (let k = 1; k <= 3; k++) box(0, -h / 2 + k * h / 4, 0.03, w, 0.12, 0.16);
     if (hood === 1) { const px = x + nx * 0.22, pz = z + nz * 0.22; b.add(fwGableGeo(w + 0.94, 1.0, 0.62), 'baiTrim', T(px, y + h / 2 + 0.48, pz, 0, ry, 0)); }
     else if (hood === 2) box(0, h / 2 + 0.5, 0.18, w * 0.9, 0.4, 0.46);
+    if (QLT.extraDetail) {
+      box(0, -h / 2 - 0.80, 0.26, w + 1.5, 0.16, 0.92);                       // 外挑窗台滴水线脚
+      for (const s2 of [-1, 1]) box(s2 * (w / 2 + 0.62), -h / 2 - 0.42, 0.24, 0.18, 0.62, 0.34); // 牛腿托座
+      box(0, h / 2 + 0.06, 0.28, 0.30, 0.30, 0.22);                           // 窗楣拱心石
+      b.add(G.box(0.20, 0.20, 0.14), 'gold', T(x + nx * 0.24, y + h / 2 + 0.56, z + nz * 0.24, 0, ry, 0));
+    }
   }
   for (const s of [-1, 1]) {
     for (const [cx0, w, d, zc, h, rh, nd, hasTower] of SIDE_BLOCKS) {
@@ -3946,6 +4102,15 @@ function buildAlpineScene() {
       cb.add(G.box(len / n * 0.62, 0.2, 1.0), 'whiteTrim', T(px, GY + h + 1.5, pz, 0, ry, 0));
       cb.add(G.box(0.26, 0.5, 0.45), 'gothicDark', T(px, GY + h + 0.85, pz, 0, ry, 0));
     }
+    if (QLT.extraDetail) {
+      // 桌面高档：檐口下沿挂一排长短不一的冰棱（沿墙法线两侧交错）
+      const ni = Math.max(3, Math.round(len / 1.7)), nx = Math.sin(ry), nz = Math.cos(ry);
+      for (let i = 0; i < ni; i++) {
+        const tt = (i + 0.5) / ni, px = x1 + (x2 - x1) * tt, pz = z1 + (z2 - z1) * tt;
+        const cl = 0.32 + ((i * 37 + 11) % 13) / 13 * 0.66, side = i % 2 ? 1 : -1;
+        cb.add(G.cone(0.075, cl, 5), 'ice', T(px + nx * 1.14 * side, GY + h - 0.16 - cl / 2, pz + nz * 1.14 * side, Math.PI, 0, 0));
+      }
+    }
     const np = Math.max(2, Math.round(len / 10));
     for (let k = 0; k <= np; k++) {
       const tt = k / np, px = x1 + (x2 - x1) * tt, pz = z1 + (z2 - z1) * tt;
@@ -3986,6 +4151,17 @@ function buildAlpineScene() {
   fwFB(cb, 'gothicDark', 14.2, 3.6, 11.6, GX, GY, GZ);
   fwFB(cb, 'gothicStone', 13.5, 11.5, 11, GX, GY, GZ);
   fwFB(cb, 'whiteTrim', 14.7, 0.75, 12.2, GX, GY + 11.3, GZ);
+  if (QLT.extraDetail) {
+    // 桌面高档：门楼檐口 & 门楣下的冰棱
+    for (let i = 0; i < 15; i++) {
+      const cl = 0.38 + ((i * 29 + 7) % 11) / 11 * 0.72, ix = GX - 6.3 + i * 0.9;
+      cb.add(G.cone(0.085, cl, 5), 'ice', T(ix, GY + 11.34 - cl / 2, GZ + 6.13, Math.PI, 0, 0));
+    }
+    for (let i = 0; i < 10; i++) {
+      const cl = 0.30 + ((i * 23 + 5) % 9) / 9 * 0.55, ix = GX - 3.9 + i * 0.87;
+      cb.add(G.cone(0.07, cl, 5), 'ice', T(ix, GY + 9.02 - cl / 2, GZ + 5.94, Math.PI, 0, 0));
+    }
+  }
   fwCrenels(cb, 'gothicStone', GX - 6.6, GZ + 5.45, GX + 6.6, GZ + 5.45, GY + 12.05, 1.05, 1.15, 0.95);
   fwCrenels(cb, 'gothicStone', GX - 6.6, GZ - 5.45, GX + 6.6, GZ - 5.45, GY + 12.05, 1.05, 1.15, 0.95);
   fwWin(cb, 'winGothic', GX, GY + 4.4, GZ + 5.56, 6.4, 8.8);
@@ -4656,6 +4832,101 @@ const LOOK_BASE_EXPOSURE = renderer.toneMappingExposure;
 const LOOK_BASE_FOG = scene.fog.density;
 renderer.toneMappingExposure = LOOK_BASE_EXPOSURE * LOOK.exposure;
 scene.fog.density = LOOK_BASE_FOG * LOOK.fog;
+
+/* =========================================================================
+   7.9.3 桌面高档专属：氛围微粒层（从大到小的“铺量”细节）
+   - 雪峰 alpine：4 层高度体积里的飘雪粒子（缓慢下落 + 侧风摇摆，随距离缩放）
+   - 城堡 / 贵阳 / 庄园：湖岸与主楼周围的萤火 / 火星 / 尘埃微粒（暖金 / 冰蓝 / 柔白）
+   手机档不生成任何粒子，保持原粒子预算不变。
+   ========================================================================= */
+function buildDesktopAmbience() {
+  if (!QLT.extraDetail) return;
+  const r = mulberry32(50731 + SCENE_MODE.length * 97);
+  if (SCENE_MODE === 'alpine') {
+    const N = 420, pos = [], seed = [], size = [];
+    for (let i = 0; i < N; i++) {
+      pos.push((r() - 0.5) * 300, 12 + r() * 138, -70 + r() * 270);
+      seed.push(r()); size.push(0.75 + r() * 1.15);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('aSeed', new THREE.Float32BufferAttribute(seed, 1));
+    g.setAttribute('aSize', new THREE.Float32BufferAttribute(size, 1));
+    const m = new THREE.ShaderMaterial({
+      uniforms: { uTime: timeU, uPixelRatio: { value: DPR } },
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      vertexShader: `
+        uniform float uTime; uniform float uPixelRatio;
+        attribute float aSeed; attribute float aSize;
+        varying float vA;
+        void main(){
+          vec3 p = position;
+          float fall = 1.4 + fract(aSeed * 3.71) * 1.9;
+          p.y = 8.0 + mod(p.y - 8.0 - uTime * fall, 146.0);
+          p.x += sin(uTime * (0.22 + fract(aSeed * 5.13) * 0.25) + aSeed * 37.0) * (2.2 + fract(aSeed * 11.7) * 2.5);
+          p.z += cos(uTime * 0.19 + aSeed * 23.0) * 2.0;
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mv;
+          float dz = max(1.0, -mv.z);
+          gl_PointSize = clamp(aSize * uPixelRatio * (430.0 / dz), 1.0, 11.0 * uPixelRatio);
+          vA = (0.34 + 0.42 * fract(aSeed * 13.3)) * smoothstep(340.0, 120.0, dz) * smoothstep(2.0, 10.0, dz);
+        }`,
+      fragmentShader: `
+        varying float vA;
+        void main(){
+          vec2 uv = gl_PointCoord - 0.5; float d = dot(uv, uv) * 4.0; if (d > 1.0) discard;
+          float a = smoothstep(1.0, 0.12, d);
+          gl_FragColor = vec4(vec3(0.80, 0.88, 1.0), a * vA * 0.62);
+        }`
+    });
+    const pts = new THREE.Points(g, m); pts.frustumCulled = false; pts.name = 'desktop_snowfall'; scene.add(pts);
+    return;
+  }
+  const R = SCENE_MODE === 'guiyang' ? [150, 150, 4, 95, -10, 122] : SCENE_MODE === 'manor' ? [112, 112, 5, 62, -16, 104] : [112, 112, 3, 90, -46, 132];
+  const N = 230, pos = [], col = [], seed = [], size = [];
+  for (let i = 0; i < N; i++) {
+    pos.push((r() * 2 - 1) * R[0], R[2] + Math.pow(r(), 1.25) * (R[3] - R[2]), R[4] + r() * (R[5] - R[4]));
+    const c = r();
+    const cc = c < 0.46 ? hdr(2.8, 1.8, 0.68) : c < 0.80 ? hdr(0.72, 2.1, 2.2) : hdr(2.1, 2.1, 2.4);
+    col.push(cc.r, cc.g, cc.b);
+    seed.push(r()); size.push(0.55 + r() * 0.95);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aSeed', new THREE.Float32BufferAttribute(seed, 1));
+  g.setAttribute('aSize', new THREE.Float32BufferAttribute(size, 1));
+  const m = new THREE.ShaderMaterial({
+    uniforms: { uTime: timeU, uPixelRatio: { value: DPR } },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      uniform float uTime; uniform float uPixelRatio;
+      attribute vec3 aColor; attribute float aSeed; attribute float aSize;
+      varying vec3 vColor; varying float vA;
+      void main(){
+        vec3 p = position;
+        p.x += sin(uTime * (0.18 + fract(aSeed * 7.3) * 0.16) + aSeed * 31.0) * (1.6 + fract(aSeed * 17.0) * 2.6);
+        p.y += sin(uTime * (0.24 + fract(aSeed * 4.1) * 0.2) + aSeed * 19.0) * 1.25 + sin(uTime * 0.06 + aSeed * 5.0) * 2.2;
+        p.z += cos(uTime * (0.16 + fract(aSeed * 6.7) * 0.15) + aSeed * 27.0) * (1.4 + fract(aSeed * 13.0) * 2.2);
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float dz = max(1.0, -mv.z);
+        gl_PointSize = clamp(aSize * uPixelRatio * (450.0 / dz), 1.0, 9.0 * uPixelRatio);
+        float tw = 0.45 + 0.55 * (0.5 + 0.5 * sin(uTime * (0.9 + fract(aSeed * 9.1) * 1.6) + aSeed * 41.0));
+        vA = tw * smoothstep(330.0, 110.0, dz) * smoothstep(2.0, 10.0, dz);
+        vColor = aColor;
+      }`,
+    fragmentShader: `
+      varying vec3 vColor; varying float vA;
+      void main(){
+        vec2 uv = gl_PointCoord - 0.5; float d = dot(uv, uv) * 4.0; if (d > 1.0) discard;
+        float core = exp(-d * 4.0), halo = pow(max(0.0, 1.0 - d), 1.8) * 0.28;
+        gl_FragColor = vec4(vColor * (core + halo), (core + halo) * vA * 0.58);
+      }`
+  });
+  const pts = new THREE.Points(g, m); pts.frustumCulled = false; pts.name = 'desktop_fireflies'; scene.add(pts);
+}
+buildDesktopAmbience();
 
 /* SCENES_BLOCK_END */
 
@@ -5835,24 +6106,140 @@ const AudioFX = {
    13. 后期处理：Bloom + 色散 / 暗角 / 胶片颗粒 / 速度径向模糊
    ========================================================================= */
 const composer = new EffectComposer(renderer);
+let ssaoPass = null, composerDepthTex = null;
+if (QLT.ssao) {
+  // 桌面高档：把 DepthTexture 挂到 composer 的第一渲染目标上，SSAO 直接复用主 RenderPass 的深度，不额外重渲场景
+  composerDepthTex = new THREE.DepthTexture(VIEW_W, VIEW_H);
+  composerDepthTex.minFilter = THREE.NearestFilter; composerDepthTex.magFilter = THREE.NearestFilter;
+  composer.renderTarget1.depthTexture = composerDepthTex;
+}
 composer.setPixelRatio(DPR);
 composer.setSize(VIEW_W, VIEW_H);
 composer.addPass(new RenderPass(scene, camera));
+if (QLT.ssao) {
+  // 屏幕空间环境光遮蔽：由深度重建视空间位置/法线 + 12 方向半球采样；在 HDR 线性空间乘到画面上（Bloom 之前），
+  // 让墙脚、檐下、扶壁、花坛与城堡缝里出现真实的暗部层次
+  const SsaoShader = {
+    uniforms: {
+      tDiffuse: { value: null }, tDepth: { value: null },
+      uProj: { value: new THREE.Matrix4() }, uProjInv: { value: new THREE.Matrix4() },
+      uResolution: { value: new THREE.Vector2(VIEW_W, VIEW_H) },
+      uRadius: { value: 2.4 }, uBias: { value: 0.055 }, uStrength: { value: 1.12 }
+    },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      uniform sampler2D tDiffuse; uniform sampler2D tDepth;
+      uniform mat4 uProj; uniform mat4 uProjInv;
+      uniform vec2 uResolution;
+      uniform float uRadius; uniform float uBias; uniform float uStrength;
+      varying vec2 vUv;
+      float aoHash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      vec3 aoViewPos(vec2 uv, float d){
+        vec4 clip = vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+        vec4 v = uProjInv * clip;
+        return v.xyz / v.w;
+      }
+      void main(){
+        vec4 base = texture2D(tDiffuse, vUv);
+        float dc = texture2D(tDepth, vUv).x;
+        if (dc >= 0.99995) { gl_FragColor = base; return; }
+        vec2 texel = 1.0 / max(uResolution, vec2(1.0));
+        vec3 P = aoViewPos(vUv, dc);
+        float dR = texture2D(tDepth, vUv + vec2(texel.x, 0.0)).x;
+        float dL = texture2D(tDepth, vUv - vec2(texel.x, 0.0)).x;
+        float dU = texture2D(tDepth, vUv + vec2(0.0, texel.y)).x;
+        float dD = texture2D(tDepth, vUv - vec2(0.0, texel.y)).x;
+        if (dR >= 0.99995) dR = dc; if (dL >= 0.99995) dL = dc; if (dU >= 0.99995) dU = dc; if (dD >= 0.99995) dD = dc;
+        vec3 PR = aoViewPos(vUv + vec2(texel.x, 0.0), dR);
+        vec3 PL = aoViewPos(vUv - vec2(texel.x, 0.0), dL);
+        vec3 PU = aoViewPos(vUv + vec2(0.0, texel.y), dU);
+        vec3 PD = aoViewPos(vUv - vec2(0.0, texel.y), dD);
+        vec3 n = cross(PR - PL, PU - PD);
+        float nl = length(n);
+        if (nl < 1e-8) { gl_FragColor = base; return; }
+        n /= nl;
+        if (n.z < 0.0) n = -n;
+        float ang = aoHash(gl_FragCoord.xy) * 6.2831853;
+        vec3 rnd = vec3(cos(ang), sin(ang), 0.0);
+        vec3 tang = normalize(rnd - n * dot(rnd, n));
+        vec3 bit = cross(n, tang);
+        float occ = 0.0;
+        for (int i = 0; i < 12; i++) {
+          float fi = float(i);
+          float a = ang + fi * 2.39996323;
+          float rr = sqrt((fi + 0.5) / 12.0) * uRadius;
+          float hh = 0.35 + 0.65 * fract(sin(fi * 12.9898 + 4.1) * 43758.5453);
+          vec3 sp = P + (tang * cos(a) + bit * sin(a)) * rr + n * (hh * uRadius * 0.72);
+          vec4 cp = uProj * vec4(sp, 1.0);
+          vec2 suv = cp.xy / cp.w * 0.5 + 0.5;
+          if (suv.x < 0.002 || suv.x > 0.998 || suv.y < 0.002 || suv.y > 0.998) continue;
+          float sd = texture2D(tDepth, suv).x;
+          if (sd >= 0.99995) continue;
+          vec3 SP = aoViewPos(suv, sd);
+          float range = smoothstep(0.0, 1.0, uRadius / max(0.0001, abs(P.z - SP.z)));
+          occ += ((SP.z >= sp.z + uBias) ? 1.0 : 0.0) * range;
+        }
+        float ao = clamp(1.0 - (occ / 12.0) * uStrength, 0.0, 1.0);
+        gl_FragColor = vec4(base.rgb * ao, base.a);
+      }`
+  };
+  ssaoPass = new ShaderPass(SsaoShader);
+  ssaoPass.uniforms.tDepth.value = composerDepthTex;
+  composer.addPass(ssaoPass);
+}
 // Bloom 收敛：阈值提高、强度降低、半径收紧，只让真正的 HDR 火花/窗灯起晕，天空与城堡不过曝
 const bloomPass = new UnrealBloomPass(new THREE.Vector2(VIEW_W, VIEW_H), 0.33 * LOOK.bloom, 0.46, 1.10 * LOOK.bloomThreshold / LOOK_THRESHOLD_CAL);
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 // 调色放在 OutputPass 之后的显示空间：S 曲线对比、冷暗部/暖高光分离、轻微提饱和、暗角与细颗粒
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uSpeed: { value: 0 }, uAspect: { value: VIEW_W / VIEW_H }, uContrast: { value: LOOK.contrast }, uSat: { value: LOOK.saturation } },
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uSpeed: { value: 0 }, uAspect: { value: VIEW_W / VIEW_H }, uContrast: { value: LOOK.contrast }, uSat: { value: LOOK.saturation }, uMotion: { value: 0 }, uGod: { value: 0 }, uMoonUv: { value: new THREE.Vector2(0.35, 0.72) }, uCurProjInv: { value: new THREE.Matrix4() }, uCurCamWorld: { value: new THREE.Matrix4() }, uPrevView: { value: new THREE.Matrix4() }, uPrevProj: { value: new THREE.Matrix4() } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float uTime; uniform float uSpeed; uniform float uAspect; uniform float uContrast; uniform float uSat; varying vec2 vUv;
+    ${QLT.extraDetail ? 'uniform float uMotion; uniform float uGod; uniform vec2 uMoonUv; uniform mat4 uCurProjInv; uniform mat4 uCurCamWorld; uniform mat4 uPrevView; uniform mat4 uPrevProj;' : ''}
     float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     void main(){
       vec2 uv = vUv; vec2 c = uv - 0.5; float r2 = dot(c, c);
-      // 保持画面几何原样：不做桶形畸变 / 径向色散 / 拖影（会把月亮拉成椭圆、把 castle 边缘拉虚）
-      vec3 col = texture2D(tDiffuse, uv).rgb;
+      // 保持画面几何原样：不做桶形畸变 / 径向色散（会把月亮拉成椭圆、把 castle 边缘拉虚）
+      // 桌面高档：相机运动模糊 = 沿相机旋转重投影方向多采样（非假径向拖影，静止/全景定格自动归零）
+      ${QLT.extraDetail ? `vec3 col;
+      if (uMotion > 0.002) {
+        vec4 vpd = uCurProjInv * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+        vec3 dirV = normalize(vpd.xyz / max(abs(vpd.w), 1e-5));
+        vec3 dirW = normalize((uCurCamWorld * vec4(dirV, 0.0)).xyz);
+        vec4 pv = uPrevProj * (uPrevView * vec4(dirW, 0.0));
+        if (pv.w > 0.0001) {
+          vec2 puv = pv.xy / pv.w * 0.5 + 0.5;
+          vec2 dlt = (puv - uv) * uMotion;
+          float dl = length(dlt);
+          if (dl > 0.0001) {
+            dlt *= min(1.0, 0.018 / dl);
+            col = vec3(0.0);
+            for (int mi = 0; mi < 7; mi++) col += texture2D(tDiffuse, clamp(uv + dlt * (float(mi) / 6.0 - 0.5), vec2(0.001), vec2(0.999))).rgb;
+            col /= 7.0;
+          } else col = texture2D(tDiffuse, uv).rgb;
+        } else col = texture2D(tDiffuse, uv).rgb;
+      } else col = texture2D(tDiffuse, uv).rgb;
+      // 桌面高档：体积光（月光径向 god-ray，12 采样；只有高亮区才散射出光柱）
+      if (uGod > 0.002) {
+        vec2 toLight = uMoonUv - uv;
+        float distL = length(toLight);
+        float jit = hash(gl_FragCoord.xy + vec2(fract(uTime * 7.0) * 19.0, 3.0));
+        vec3 shaft = vec3(0.0);
+        float wsum = 0.0;
+        for (int gi = 0; gi < 16; gi++) {
+          float t = (float(gi) + jit) / 16.0;
+          vec2 p = uv + toLight * t * 0.88;
+          float w = (1.0 - t) * (1.0 - t) + 0.06;
+          vec3 s = texture2D(tDiffuse, clamp(p, vec2(0.001), vec2(0.999))).rgb;
+          float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
+          shaft += s * smoothstep(0.76, 0.99, lum) * w;
+          wsum += w;
+        }
+        shaft /= max(wsum, 1e-4);
+        col += shaft * uGod * (0.62 + 0.38 * smoothstep(0.0, 0.7, distL)) * vec3(0.72, 0.82, 1.0);
+      }` : `vec3 col = texture2D(tDiffuse, uv).rgb;`}
       // 电影感 S 曲线（轻柔，不压死夜空细节）
       vec3 s = col * col * (3.0 - 2.0 * col);
       col = mix(col, s, 0.20 * uContrast);
@@ -5883,6 +6270,38 @@ let BLOOM_Q = QLT.bloomScale;
   };
   composer.setSize(VIEW_W, VIEW_H);
 })();
+
+// —— 桌面高档 FX 状态更新：SSAO 投影矩阵 / 体积光月球屏幕坐标 / 运动模糊重投影上一帧相机 ——
+const _fxMoon = new THREE.Vector3(), _fxPrevQuat = new THREE.Quaternion(), _fxPrevProj = new THREE.Matrix4(), _fxRotM = new THREE.Matrix4();
+let _fxHasPrev = false, _fxPrevSimT = -999;
+function updateDesktopFx(dt, still) {
+  if (!QLT.extraDetail) return;
+  camera.updateMatrixWorld();
+  if (ssaoPass) {
+    ssaoPass.uniforms.uProj.value.copy(camera.projectionMatrix);
+    ssaoPass.uniforms.uProjInv.value.copy(camera.projectionMatrixInverse);
+    ssaoPass.uniforms.uResolution.value.set(composer.renderTarget1.width, composer.renderTarget1.height);
+  }
+  if (QLT.godRays) {
+    moon.getWorldPosition(_fxMoon); _fxMoon.project(camera);
+    const vis = (_fxMoon.z < 1 && _fxMoon.z > -1) ? clamp((1.35 - Math.abs(_fxMoon.x)) * 3.0, 0, 1) * clamp((1.35 - Math.abs(_fxMoon.y)) * 3.0, 0, 1) : 0;
+    gradePass.uniforms.uMoonUv.value.set(_fxMoon.x * 0.5 + 0.5, _fxMoon.y * 0.5 + 0.5);
+    gradePass.uniforms.uGod.value = 0.55 * vis;
+  } else gradePass.uniforms.uGod.value = 0;
+  let motion = 0;
+  const jump = !_fxHasPrev || !!still || !(dt > 0) || dt > 0.12 || Math.abs(simTime - _fxPrevSimT) > 0.3;
+  if (QLT.motionBlur && !jump) {
+    const dotq = Math.abs(_fxPrevQuat.dot(camera.quaternion));
+    const angSpeed = 2 * Math.acos(clamp(dotq, 0, 1)) / dt;
+    motion = clamp(angSpeed * 0.72, 0, 1);
+  }
+  gradePass.uniforms.uMotion.value = motion;
+  gradePass.uniforms.uCurProjInv.value.copy(camera.projectionMatrixInverse);
+  gradePass.uniforms.uCurCamWorld.value.copy(_fxRotM.makeRotationFromQuaternion(camera.quaternion));
+  gradePass.uniforms.uPrevView.value.copy(_fxRotM.makeRotationFromQuaternion(_fxPrevQuat).transpose());
+  gradePass.uniforms.uPrevProj.value.copy(_fxPrevProj);
+  _fxPrevQuat.copy(camera.quaternion); _fxPrevProj.copy(camera.projectionMatrix); _fxPrevSimT = simTime; _fxHasPrev = true;
+}
 
 /* =========================================================================
    14. 视角控制 & 交互
@@ -6479,6 +6898,7 @@ function advanceAndRender(dt, opts) {
   water.material.uniforms.uTime.value = simTime; water.material.uniforms.uCam.value.copy(camera.position);
   skyMat.uniforms.uTime.value = simTime;
   gradePass.uniforms.uTime.value = simTime; gradePass.uniforms.uSpeed.value = lerp(gradePass.uniforms.uSpeed.value, spN, clamp(dt * 3, 0, 1));
+  updateDesktopFx(dt, false);
   for (let _gi = 0; _gi < gyTimeShaders.length; _gi++) gyTimeShaders[_gi].uniforms.uTime.value = simTime;
   // 云层缓慢漂移
   for (const c of clouds) {
@@ -6566,7 +6986,8 @@ window.__CASTLE__ = {
   pull: { p0: _PULL_P0, q0: _PULL_Q0, q1: FAR_QUAT, tangent: PULL_TANGENT, get alpha() { return PULL_ALPHA; }, get spinP() { return PULL_SPIN_P; } },
   fit: { get narrow() { return viewNarrow; }, get textSx() { return TL[0] ? TL[0].sx : 1; }, get farFov() { return farFovDyn; }, apply: applyViewFit },
   trees: treeStats,
-  quality: { get tier() { return QLT.tier; }, get dpr() { return +dynDpr.toFixed(2); }, get cap() { return DPR_CAP; }, get bloomScale() { return BLOOM_Q; }, get shadowFrozen() { return moonLight.shadow.autoUpdate === false; } },
+  quality: { get tier() { return QLT.tier; }, get dpr() { return +dynDpr.toFixed(2); }, get cap() { return DPR_CAP; }, get bloomScale() { return BLOOM_Q; }, get shadowFrozen() { return moonLight.shadow.autoUpdate === false; }, get ssao() { return !!ssaoPass; }, get detail() { return QLT.extraDetail; }, get god() { return gradePass.uniforms.uGod ? +gradePass.uniforms.uGod.value.toFixed(3) : 0; }, get motion() { return gradePass.uniforms.uMotion ? +gradePass.uniforms.uMotion.value.toFixed(3) : 0; } },
+  fx: { get ssao() { return ssaoPass; }, get grade() { return gradePass; } },
   get time() { return simTime; }, set time(v) { simTime = v; timeU.value = v; },
   pause(v = true) { paused = v; }, setMode, triggerFinale,
   path(t) { const s = samplePath(t); return { x: s.pos.x, y: s.pos.y, z: s.pos.z, fx: s.fwd.x, fy: s.fwd.y, fz: s.fwd.z, roll: s.roll }; },
@@ -6698,6 +7119,7 @@ async function fwCaptureShot() {
   try {
     const sz = fwExportSize(2560);
     fwBeginExport(sz.w, sz.h);
+    updateDesktopFx(0, true);
     composer.render(0);
     const dataUrl = canvas.toDataURL('image/png');
     fwEndExport();
