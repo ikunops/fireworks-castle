@@ -1075,25 +1075,26 @@ const MATS = {
    ========================================================================= */
 class GeoBatch {
   constructor() { this.buckets = new Map(); }
-  add(geo, matKey, matrix) {
+  add(geo, matKey, matrix, seed = 0) {
     let g = geo.index ? geo.toNonIndexed() : geo.clone();
     if (matrix) g.applyMatrix4(matrix);
     if (!g.attributes.normal) g.computeVertexNormals();
     let b = this.buckets.get(matKey); if (!b) { b = { list: [], count: 0 }; this.buckets.set(matKey, b); }
     const p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv;
-    b.list.push({ p: p.array.slice(), n: n.array.slice(), u: u ? u.array.slice() : new Float32Array(p.count * 2) });
+    b.list.push({ p: p.array.slice(), n: n.array.slice(), u: u ? u.array.slice() : new Float32Array(p.count * 2), s: seed });
     b.count += p.count; g.dispose();
   }
   build(mats, parent, castShadow = false) {
     for (const [key, b] of this.buckets) {
       if (!mats[key]) { console.warn('missing material', key); continue; }
-      const pos = new Float32Array(b.count * 3), nor = new Float32Array(b.count * 3), uv = new Float32Array(b.count * 2);
+      const pos = new Float32Array(b.count * 3), nor = new Float32Array(b.count * 3), uv = new Float32Array(b.count * 2), sd = new Float32Array(b.count);
       let o = 0;
-      for (const g of b.list) { pos.set(g.p, o * 3); nor.set(g.n, o * 3); uv.set(g.u, o * 2); o += g.p.length / 3; }
+      for (const g of b.list) { const cnt = g.p.length / 3; pos.set(g.p, o * 3); nor.set(g.n, o * 3); uv.set(g.u, o * 2); if (g.s) sd.fill(g.s, o, o + cnt); o += cnt; }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
       geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      geo.setAttribute('aSeed', new THREE.BufferAttribute(sd, 1));
       geo.computeBoundingSphere();
       const mesh = new THREE.Mesh(geo, mats[key]);
       mesh.matrixAutoUpdate = false; mesh.frustumCulled = false;
@@ -2734,7 +2735,10 @@ function fwGableGeo(w, h, depth) {
 }
 function fwFB(b, key, w, h, d, x, yBase, z, ry = 0) { b.add(G.box(w, h, d), key, T(x, yBase + h / 2, z, 0, ry, 0)); }
 function fwCyl(b, key, rt, rb, h, seg, x, yBase, z) { b.add(G.cyl(rt, rb, h, seg), key, T(x, yBase + h / 2, z)); }
-function fwWin(b, key, x, y, z, w, h, ry = 0) { b.add(G.plane(w, h), key, T(x, y, z, 0, ry, 0)); }
+function fwWin(b, key, x, y, z, w, h, ry = 0) {
+  const seed = 1.0 + ((Math.abs(Math.round(x * 13.7 + y * 7.3 + z * 5.1 + w * 3.3 + h * 2.7)) % 997) / 996) * 8.0;
+  b.add(G.plane(w, h), key, T(x, y, z, 0, ry, 0), seed);
+}
 function fwMansard(b, key, wB, dB, wT, dT, h, x, yBase, z) { b.add(fwFrustumGeo(wB, dB, wT, dT, h), key, T(x, yBase, z)); }
 function fwPerimeter(b, key, x, z, w, d, y, th = 0.22) {
   b.add(G.box(w, th, th), key, T(x, y, z + d / 2, 0, 0, 0));
@@ -2853,7 +2857,126 @@ function fwRidgeRing(R, hMin, hMax, colLowHex, colHighHex, seed, freq, baseY, sn
    7.9.1 贵阳「花果园白宫」：十一层法式白色宫殿（花果园国际文化艺术交流中心）
    中轴对称、由中央向两翼层层跌落的山形宫殿 · 湖面倒影 + 贵阳城市天际线
    ========================================================================= */
+/* —— WebGL / GLSL 深化层（仅贵阳白宫）——
+   Three.js 本质是 WebGL2 的封装；再往下探就是把材质的编译权拿回来：
+   用 onBeforeCompile 往 MeshStandardMaterial / MeshBasicMaterial 的 GLSL 里注入程序化细节，
+   让 GPU 在像素级“雕”出石砌灰缝、逐块明暗、屋瓦搭接、雨痕和每扇窗各自不同的灯光——不增加三角面。 */
+const gyTimeShaders = [];
+let gyWebGLReady = false;
+function gyInstallWebGL() {
+  if (gyWebGLReady) return; gyWebGLReady = true;
+  const NOISE = `
+    float gyHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+    float gyNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(gyHash(i), gyHash(i + vec2(1.0, 0.0)), f.x), mix(gyHash(i + vec2(0.0, 1.0)), gyHash(i + vec2(1.0, 1.0)), f.x), f.y); }
+    float gyFbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * gyNoise(p); p = p * 2.03 + vec2(11.7, 5.3); a *= 0.5; } return s; }
+  `;
+  // 1) 石材：石砌灰缝 + 逐块明暗 + 斑驳 + 竖向雨痕（baiStone / baiTrim / marble）
+  function installStone(mat, J, A, S, CH, BW, tag) {
+    if (!mat) return;
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vGyW; varying vec3 vGyN;')
+        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  vGyN = normalize(mat3(modelMatrix) * objectNormal);')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vGyW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vGyW; varying vec3 vGyN;\n' + NOISE)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        {
+          vec3 wn = normalize(vGyN);
+          float tx = abs(wn.x) > abs(wn.z) ? vGyW.z : vGyW.x;
+          float ty = vGyW.y;
+          float mott = 0.94 + (gyFbm(vec2(tx, ty) * 0.17 + 3.7) - 0.5) * ${A.toFixed(3)} + (gyFbm(vec2(tx, ty) * 0.83 + 9.1) - 0.5) * ${A.toFixed(3)} * 0.55;
+          float vert = 1.0 - smoothstep(0.55, 0.9, abs(wn.y));
+          if (vert > 0.001) {
+            float ry = ty / ${CH.toFixed(3)};
+            float row = floor(ry), fy = fract(ry);
+            float colx = tx / ${BW.toFixed(3)} + mod(row, 2.0) * 0.5;
+            float cx = floor(colx), fx = fract(colx);
+            float djH = min(fy, 1.0 - fy) * ${CH.toFixed(3)};
+            float djV = min(fx, 1.0 - fx) * ${BW.toFixed(3)};
+            float jH = smoothstep(0.0, 0.03, djH);
+            float jV = smoothstep(0.0, 0.018, djV);
+            float bh = gyHash(vec2(cx, row));
+            float blockMul = mix(1.0, 0.93 + 0.14 * bh, vert);
+            float jointMul = mix(1.0, ${J.toFixed(3)} > 0.0 ? mix(1.0 - ${J.toFixed(3)}, 1.0, min(jH, jV)) : 1.0, vert);
+            mott *= blockMul * jointMul;
+          }
+          float streak = gyNoise(vec2(tx * 0.85, 1.3)) * 0.55 + gyNoise(vec2(tx * 3.1, 4.7)) * 0.45;
+          float stain = smoothstep(0.52, 0.92, streak) * ${S.toFixed(3)} * vert;
+          diffuseColor.rgb *= mott;
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.86, 0.90, 0.99), stain * 1.4);
+          roughnessFactor = clamp(roughnessFactor * (0.90 + 0.25 * gyFbm(vec2(tx, ty) * 0.6)) + stain * 0.35, 0.05, 1.0);
+        }`);
+    };
+    mat.customProgramCacheKey = () => 'gyStone_' + tag;
+  }
+  installStone(MATS.baiStone, 0.22, 0.16, 0.20, 1.25, 2.9, 'baiStone');
+  installStone(MATS.baiTrim,  0.10, 0.10, 0.12, 1.6, 3.6, 'baiTrim');
+  installStone(MATS.marble,   0.0,  0.08, 0.04, 1.5, 3.0, 'marble');
+  // 2) 屋瓦：一排排搭接 + 错缝瓦片 + 每片明暗 + 雨湿斑（slateRoof / slateDark）
+  function installRoof(mat, tag) {
+    if (!mat) return;
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vGyW; varying vec3 vGyN;')
+        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  vGyN = normalize(mat3(modelMatrix) * objectNormal);')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vGyW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vGyW; varying vec3 vGyN;\n' + NOISE)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        {
+          vec3 wn = normalize(vGyN);
+          float tx = abs(wn.x) > abs(wn.z) ? vGyW.z : vGyW.x;
+          float ry = vGyW.y / 0.85;
+          float row = floor(ry), fy = fract(ry);
+          float colx = tx / 1.5 + row * 0.37;
+          float cx = floor(colx), fx = fract(colx);
+          float lip = mix(0.55, 1.0, smoothstep(0.0, 0.22, fy));
+          float seam = mix(0.60, 1.0, smoothstep(0.0, 0.055, min(fx, 1.0 - fx)));
+          float th = gyHash(vec2(cx, row));
+          float wet = gyFbm(vec2(tx, vGyW.y) * 0.21 + 5.0);
+          diffuseColor.rgb *= lip * seam * (0.78 + 0.32 * th) * (0.86 + 0.26 * wet);
+          roughnessFactor = clamp(roughnessFactor * (0.72 + 0.5 * wet), 0.05, 1.0);
+        }`);
+    };
+    mat.customProgramCacheKey = () => 'gyRoof_' + tag;
+  }
+  installRoof(MATS.slateRoof, 'slateRoof');
+  installRoof(MATS.slateDark, 'slateDark');
+  // 3) 窗：每扇窗独立增益 / 色温 / 灯管轻颤 / 顶部光源衰减（winClassicWarm / winClassicRect）
+  function installWin(mat, tag) {
+    if (!mat) return;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = { value: 0 };
+      gyTimeShaders.push(shader);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aSeed; varying float vGySeed; varying vec3 vGyW;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vGySeed = aSeed; vGyW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vGySeed; varying vec3 vGyW; uniform float uTime;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          float sd = vGySeed;
+          float on = step(0.5, sd);
+          float h1 = fract(sin(sd * 91.7) * 43758.5453);
+          float h2 = fract(sin(sd * 13.13) * 24634.6345);
+          float gain = 0.72 + 0.56 * h1;
+          float fl = 1.0 + 0.045 * sin(uTime * (1.1 + 2.4 * h2) + h1 * 40.0);
+          vec3 tint = mix(vec3(1.03, 0.93, 0.76), vec3(0.82, 0.94, 1.12), step(0.82, h2));
+          float vg = mix(0.66, 1.10, smoothstep(0.02, 0.85, vMapUv.y));
+          vec3 adj = vec3(gain * fl * vg) * tint;
+          diffuseColor.rgb *= mix(vec3(1.0), adj, on);
+        }`);
+    };
+    mat.customProgramCacheKey = () => 'gyWin_' + tag;
+  }
+  installWin(MATS.winClassicWarm, 'warm');
+  installWin(MATS.winClassicRect, 'rect');
+}
+
 function buildGuiyangScene() {
+  gyInstallWebGL();
   const root = new THREE.Group(); root.name = 'scene_guiyang'; scene.add(root);
   const b = new GeoBatch(), sb = new GeoBatch();
   const PROM = 5.5, rnd = mulberry32(9611);
@@ -5726,6 +5849,7 @@ function advanceAndRender(dt, opts) {
   water.material.uniforms.uTime.value = simTime; water.material.uniforms.uCam.value.copy(camera.position);
   skyMat.uniforms.uTime.value = simTime;
   gradePass.uniforms.uTime.value = simTime; gradePass.uniforms.uSpeed.value = lerp(gradePass.uniforms.uSpeed.value, spN, clamp(dt * 3, 0, 1));
+  for (let _gi = 0; _gi < gyTimeShaders.length; _gi++) gyTimeShaders[_gi].uniforms.uTime.value = simTime;
   // 云层缓慢漂移
   for (const c of clouds) {
     const u = c.userData; u.a += u.speed * dt * 0.3;
