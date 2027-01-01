@@ -163,6 +163,15 @@ textarea.times:focus{border-color:rgba(255,190,110,.65)}
 .stage-frame.mobile iframe{width:min(340px,88%);height:100%;border-radius:22px;box-shadow:0 0 0 6px #0a0e1c,0 20px 50px rgba(0,0,0,.6)}
 .pv-loading{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(2,4,12,.72);color:var(--mut);font-size:13px;letter-spacing:.04em}
 .pv-loading.show{display:flex}
+.pv-exporting{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(2,4,12,.93);backdrop-filter:blur(3px);z-index:3;padding:18px;text-align:center}
+.pv-exporting.show{display:flex}
+.pv-exp-card{display:flex;flex-direction:column;align-items:center;gap:9px;max-width:340px}
+.pv-exp-spin{width:26px;height:26px;border-radius:50%;border:2px solid rgba(255,255,255,.16);border-top-color:#ff7fb2;animation:pvspin .8s linear infinite}
+@keyframes pvspin{to{transform:rotate(360deg)}}
+.pv-exp-card b{font-size:13.5px;color:var(--txt)}
+.pv-exp-card span{font-size:11.5px;color:var(--mut);line-height:1.55}
+.pv-exp-bar{width:210px;height:5px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden}
+.pv-exp-bar i{display:block;height:100%;width:0%;background:linear-gradient(90deg,#ff7fb2,#ffd47a);border-radius:99px;transition:width .18s linear}
 .stage-foot{padding:9px 14px 11px;color:var(--mut);font-size:12px;border-top:1px solid var(--line)}
 .stage-close{display:none}
 
@@ -257,6 +266,14 @@ textarea.times:focus{border-color:rgba(255,190,110,.65)}
       <div class="stage-frame" id="stageFrame">
         <iframe id="pv" allow="autoplay; fullscreen" allowfullscreen></iframe>
         <div class="pv-loading" id="pvLoading">正在装载预览画面…</div>
+        <div class="pv-exporting" id="pvExporting">
+          <div class="pv-exp-card">
+            <div class="pv-exp-spin"></div>
+            <b id="pvExpTitle">正在离线渲染完整视频…</b>
+            <span id="pvExpTip">逐帧渲染 1080p 成片，完成后自动保存</span>
+            <div class="pv-exp-bar"><i id="pvExpBar"></i></div>
+          </div>
+        </div>
       </div>
       <div class="stage-foot">预览用当前编辑中的参数实时渲染（无需保存，不影响线上页面）。「录视频」自动录制完整一轮演出并保存为 1080p 高清纯画面（不含 HUD / 按钮），「截图」保存 2K 高清截图；手机上也可以直接打开线上页面看效果。</div>
     </aside>
@@ -485,6 +502,28 @@ function updatePreviewTools() {
       : '录制完整一轮演出（从穿梭到压轴定格，1080p 高清纯画面，不含 HUD / 按钮），完成后自动保存';
   }
   if (shotBtn) shotBtn.disabled = !!(previewRecording || previewPending);
+  updatePreviewExportOverlay();
+}
+function updatePreviewExportOverlay() {
+  const ov = $('#pvExporting'); if (!ov) return;
+  const active = !!(previewRecording || previewPending === 'start' || previewPending === 'stop');
+  ov.classList.toggle('show', active);
+  if (!active) return;
+  const title = $('#pvExpTitle'), tip = $('#pvExpTip'), bar = $('#pvExpBar');
+  const pct = previewRecTotal > 0 ? Math.max(0, Math.min(100, Math.round(previewRecElapsed / previewRecTotal * 100))) : 0;
+  if (previewPending === 'start') {
+    title.textContent = '正在准备离线渲染…';
+    tip.textContent = '马上开始逐帧渲染完整一轮演出，完成后自动保存';
+    bar.style.width = '0%';
+  } else if (previewPending === 'stop' || previewRecPhase === 'finalizing') {
+    title.textContent = '正在封装保存 MP4…';
+    tip.textContent = '马上触发浏览器下载，请保持本页打开';
+    bar.style.width = '100%';
+  } else {
+    title.textContent = '正在离线渲染完整视频… ' + pct + '%';
+    tip.textContent = '逐帧渲染 ' + fmtRecTime(previewRecTotal) + ' 演出（离线速度比实时快，进度条跑得快是正常的），完成后自动保存';
+    bar.style.width = pct + '%';
+  }
 }
 function stopRecTimer() { clearInterval(previewRecTimer); previewRecTimer = null; }
 function startRecTimer() {

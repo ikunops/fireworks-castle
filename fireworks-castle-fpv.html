@@ -3458,8 +3458,33 @@ function recomputePullParams() {
   // 改用单调幂缓动 θ=1-(1-u)^p：θ'(0)=p 对齐末段角速度、θ'(1)=0、θ''(1)=0，全程单调、不回摆、不夹停。
   PULL_SPIN_P = (sameWay && PULL_ALPHA >= 1.2) ? clamp(PULL_ALPHA, 1.6, 5.5) : 0;
 }
+// 全景定格阶段文字左右安全区（NDC，1=画面边缘）：0.86 表示两侧各留约 7% 以上余量，不会出现首尾字贴边/裁切
+const TEXT_FIT_SAFE_X = 0.86;
+const TEXT_FIT_MAX_FOV = 76;   // 极端长行/窄屏下 FOV 的自适应上限，超过则额外横向收窄该行
+// 用全景定格最紧的机位（推近 7、上移 3.4、侧摆 ±1.8）逐行算文字四角投影到屏幕的横向张角需求。
+// 默认 2027（236 宽）需求远小于 52°，构图保持原样；只有较宽的多行文字（如 13 字 560 宽）才会要求更大 FOV。
+function holdTextFitTan(aspect) {
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(FAR_QUAT);
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(FAR_QUAT);
+  const rel = new THREE.Vector3();
+  let maxTan = 0;
+  for (const sway of [-1.8, 1.8]) {
+    for (const L of TL) {
+      const cell = L.cell || L.cfg.height || 0;
+      const hw = (L.layoutW == null ? L.cfg.width : L.layoutW) * 0.5 * L.sx + Math.max(6, cell * 0.22);
+      const cx = (L.cfg.x || 0) + L.dx, cy = L.cfg.y, hh = cell * 0.5, cz = L.cfg.z;
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+        rel.set(cx + sx * hw - (FAR_POS.x + sway), cy + sy * hh - (FAR_POS.y + 3.4), cz - (FAR_POS.z - 7.0));
+        const depth = rel.dot(fwd);
+        if (depth > 1) maxTan = Math.max(maxTan, Math.abs(rel.dot(right)) / (depth * aspect));
+      }
+    }
+  }
+  return maxTan;   // 所需 tan(水平半角) = maxTan / TEXT_FIT_SAFE_X
+}
 // 屏幕宽高比自适应：横屏/桌面保持原构图；竖屏（手机）把全景机位略后撤、FOV 略放宽、2027 横向收紧，
 // 让四个数字完整落在画幅内（浏览器不允许无手势自动旋屏，所以用构图自适应解决，而不是指望用户手动横屏）
+// 另外按当前最宽文字行自适应全景 FOV，修复长行文字（如 13 字 560 宽）在 1480×900 等较窄横屏里首尾字贴边的问题。
 function applyViewFit() {
   const aspect = VIEW_W / Math.max(1, VIEW_H);
   viewNarrow = clamp((1.1 - aspect) / (1.1 - 0.55), 0, 1);
@@ -3473,6 +3498,40 @@ function applyViewFit() {
   farFovDyn = lerp(FAR_FOV, 58, viewNarrow);
   FAR_POS.set(0, 64 + 2 * viewNarrow, 266 + 46 * viewNarrow);
   recomputePullParams();
+  if (TL.length) {
+    const fitTan = holdTextFitTan(aspect);
+    const needFov = 2 * Math.atan(fitTan / TEXT_FIT_SAFE_X) * 180 / Math.PI;
+    farFovDyn = clamp(Math.max(farFovDyn, needFov), FAR_FOV, TEXT_FIT_MAX_FOV);
+    if (needFov > TEXT_FIT_MAX_FOV + 1e-3) {
+      // 竖屏超长文字等极端情况：FOV 已到上限，再把超宽的那一行横向收窄到安全区（默认短行不会触发）
+      const halfTan = Math.tan(farFovDyn * Math.PI / 360);
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(FAR_QUAT), fwdY = fwd.y, fwdZ = fwd.z;
+      for (const L of TL) {
+        const cell = L.cell || L.cfg.height || 0, margin = Math.max(6, cell * 0.22);
+        const cx = (L.cfg.x || 0) + L.dx, hh = cell * 0.5;
+        let hwAllowed = Infinity;
+        for (const sway of [-1.8, 1.8]) {
+          const camX = FAR_POS.x + sway, camY = FAR_POS.y + 3.4, camZ = FAR_POS.z - 7.0;
+          for (const sy of [-1, 1]) {
+            const ry = (L.cfg.y + sy * hh) - camY, rz = L.cfg.z - camZ;
+            const depth = ry * fwdY + rz * fwdZ;
+            if (depth <= 1) continue;
+            // 这里相机的 right 始终是纯横向（FAR_QUAT 仅俯仰），所以横向投影可直接按世界 x 求
+            const allow = TEXT_FIT_SAFE_X * aspect * depth * halfTan;
+            hwAllowed = Math.min(hwAllowed, allow - Math.abs(cx - camX));
+          }
+        }
+        const baseHalf = (L.layoutW == null ? L.cfg.width : L.layoutW) * 0.5;
+        if (baseHalf > 0 && hwAllowed > margin) {
+          const sxMax = (hwAllowed - margin) / baseHalf;
+          if (sxMax < L.sx) {
+            L.sx = Math.max(0.12, sxMax);
+            L.mat.uniforms.uTextSx.value = L.sx;
+          }
+        }
+      }
+    }
+  }
 }
 applyViewFit();
 
@@ -3829,12 +3888,15 @@ function fwCleanupRealtime(rec) {
   fwCleanupExport(rec);
 }
 // 优先走离线逐帧渲染 + WebCodecs 编码：不依赖实时性能，输出固定 60fps 等间隔帧，彻底杜绝录制卡顿/跳帧
+// 编码参数：quality 模式 + 18Mbps CBR（实时模式下编码器为赶帧率会压低质量、在关键帧处产生清晰度脉冲，
+// 成片回放里周期性的“闪一下/顿一下”就来自这里）；关键帧改为每 4 秒一次且只放在前段高速穿梭期（≤T_FAR-4s），
+// 全景定格/文字展示的慢镜头里不再插入 IDR，避免关键帧带来的清晰度突变。
 async function fwPickEncoderConfig(w, h, fps) {
   if (typeof VideoEncoder === 'undefined') return null;
   const codecs = ['avc1.64002a', 'avc1.4d002a', 'avc1.42002a', 'avc1.640028', 'avc1.4d0028'];
   for (const hw of ['prefer-hardware', 'no-preference', 'prefer-software']) {
     for (const codec of codecs) {
-      const cfg = { codec: codec, width: w, height: h, bitrate: 14000000, framerate: fps, latencyMode: 'realtime', avc: { format: 'avc' } };
+      const cfg = { codec: codec, width: w, height: h, bitrate: 18000000, framerate: fps, bitrateMode: 'constant', latencyMode: 'quality', avc: { format: 'avc' } };
       if (hw !== 'no-preference') cfg.hardwareAcceleration = hw;
       try {
         const r = await VideoEncoder.isConfigSupported(cfg);
@@ -3890,7 +3952,8 @@ async function fwRunOfflineRecord(rec, muxerMod) {
       rec.elapsedMs = Math.round(t * 1000);
       rec.frameIndex = i;
       const frame = new VideoFrame(canvas, { timestamp: Math.round(i * 1000000 / fps), duration: Math.round(1000000 / fps) });
-      try { encoder.encode(frame, { keyFrame: (i % (fps * 2)) === 0 }); } finally { frame.close(); }
+      const kfTail = Math.max(0, (T_FAR - 4.0) * fps);
+      try { encoder.encode(frame, { keyFrame: i === 0 || ((i % (fps * 4)) === 0 && i <= kfTail) }); } finally { frame.close(); }
       const nowMs = performance.now();
       if (nowMs - lastPost > 200) { lastPost = nowMs; fwPostState(); }
       if (encoder.encodeQueueSize > 8) {
