@@ -6110,7 +6110,9 @@ if (QLT.ssao) {
   // 桌面高档：把 DepthTexture 挂到 composer 的第一渲染目标上，SSAO 直接复用主 RenderPass 的深度，不额外重渲场景
   composerDepthTex = new THREE.DepthTexture(VIEW_W, VIEW_H);
   composerDepthTex.minFilter = THREE.NearestFilter; composerDepthTex.magFilter = THREE.NearestFilter;
-  composer.renderTarget1.depthTexture = composerDepthTex;
+  // EffectComposer 构造时 readBuffer 是 renderTarget2（RenderPass 把场景画进它）——
+  // 深度贴图必须挂在 renderTarget2 上，挂错到 renderTarget1 会读到未初始化的垃圾深度，导致 SSAO 逐帧乱闪
+  composer.renderTarget2.depthTexture = composerDepthTex;
 }
 composer.setPixelRatio(DPR);
 composer.setSize(VIEW_W, VIEW_H);
@@ -6241,6 +6243,13 @@ const GradeShader = {
     }`
 };
 const gradePass = new ShaderPass(GradeShader); composer.addPass(gradePass);
+// 每帧固定从 readBuffer=renderTarget2 开始（RenderPass 把场景颜色+深度写进 RT2），避免任何 pass 启停改变交换奇偶后闪帧
+const _composerRender = composer.render.bind(composer);
+composer.render = (deltaTime) => {
+  composer.readBuffer = composer.renderTarget2;
+  composer.writeBuffer = composer.renderTarget1;
+  return _composerRender(deltaTime);
+};
 // Bloom 预算：触屏中档按半分辨率跑 UnrealBloomPass 的多级模糊；管理台 1080p/2K 导出时临时切回满分辨率
 let BLOOM_Q = QLT.bloomScale;
 (function fitBloomBudget() {
@@ -6261,7 +6270,7 @@ function updateDesktopFx() {
   if (ssaoPass) {
     ssaoPass.uniforms.uProj.value.copy(camera.projectionMatrix);
     ssaoPass.uniforms.uProjInv.value.copy(camera.projectionMatrixInverse);
-    ssaoPass.uniforms.uResolution.value.set(composer.renderTarget1.width, composer.renderTarget1.height);
+    ssaoPass.uniforms.uResolution.value.set(composer.renderTarget2.width, composer.renderTarget2.height);
   }
   if (QLT.godRays) {
     moon.getWorldPosition(_fxMoon); _fxMoon.project(camera);
