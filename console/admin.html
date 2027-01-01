@@ -350,6 +350,69 @@ function setBright(arr, b) {
   return arr.map(v => Number((v / cur * b).toFixed(3)));
 }
 
+/* ---------- 多行文字：出场顺序与自动排时间 ---------- */
+const LINE_GAP = 0.46;              // 上一行最后一个字炸开后，下一行第一发礼花再等多久（秒）
+function textCharCount(ln) { return Array.from(String((ln && ln.text) || '')).length; }
+function activeLineIdxs() {
+  return cfg.text.lines.map((ln, i) => ({ ln: ln, i: i }))
+    .filter(o => o.ln.enabled !== false && textCharCount(o.ln) > 0).map(o => o.i);
+}
+// 按各行起始秒升序得到实际出场顺序（同一时刻按行号先后）
+function orderedLineIdxs() {
+  return activeLineIdxs().sort((a, b) => (Number(cfg.text.lines[a].start) || 0) - (Number(cfg.text.lines[b].start) || 0) || a - b);
+}
+// 按给定顺序把各行起始秒排成紧凑顺序：首行保持原来的最早起始秒，之后每行接在上一行最后一个字炸开后 LINE_GAP 秒
+function reflowLineStarts(seq) {
+  if (!cfg || !cfg.text || !cfg.text.lines) return;
+  const lines = cfg.text.lines;
+  const order = (seq ? seq.slice() : orderedLineIdxs()).filter(i => lines[i]);
+  if (!order.length) return;
+  const r2 = x => Math.round(x * 100) / 100;
+  // 首行沿用所有启用行里最早的那个起始秒（谁排第一都在同一时刻开场，不会因为换顺序把整段时间往后推）
+  const bases = activeLineIdxs().map(i => Number(lines[i].start)).filter(x => isFinite(x));
+  let cur = Math.max(0, Math.min(60, bases.length ? Math.min.apply(null, bases) : (Number(lines[order[0]].start) || 0)));
+  lines[order[0]].start = r2(cur);
+  for (let k = 1; k < order.length; k++) {
+    const prev = lines[order[k - 1]], ln = lines[order[k]];
+    const span = Math.max(0, textCharCount(prev) - 1) * Number(prev.gap || 0.4);
+    cur = Math.min(60, cur + span + LINE_GAP);
+    ln.start = r2(cur);
+  }
+}
+// 同步“出场顺序”下拉、起始秒输入框和顶部顺序摘要（不重建 DOM，输入时不丢焦点）
+function syncLineTimingUI() {
+  if (!cfg || !cfg.text) return;
+  const lines = cfg.text.lines;
+  const seq = orderedLineIdxs();
+  const active = new Set(seq);
+  lines.forEach((ln, i) => {
+    const inp = document.querySelector('input[data-path="text.lines.' + i + '.start"]');
+    if (inp && document.activeElement !== inp) inp.value = ln.start;
+    const sel = document.querySelector('select[data-order-line="' + i + '"]');
+    if (!sel) return;
+    if (!active.has(i)) {
+      if (!(sel.options.length === 1 && sel.options[0].value === '')) sel.innerHTML = '<option value="">未启用</option>';
+      sel.disabled = true;
+    } else {
+      const need = seq.length;
+      if (sel.options.length !== need || sel.options[0].value === '') {
+        sel.innerHTML = Array.from({ length: need }, (_, k) => '<option value="' + k + '">第 ' + (k + 1) + ' 个' + (k === 0 ? '（先放）' : '') + '</option>').join('');
+      }
+      sel.disabled = false;
+      sel.value = String(seq.indexOf(i));
+    }
+  });
+  const sum = document.getElementById('orderSummary');
+  if (sum) {
+    const parts = seq.map(i => {
+      const arr = Array.from(String(lines[i].text || ''));
+      const short = arr.length > 8 ? arr.slice(0, 8).join('') + '…' : arr.join('');
+      return '第' + (i + 1) + '行「' + esc(short) + '」';
+    });
+    sum.innerHTML = parts.length ? '出场顺序：<b style="color:var(--gold)">' + parts.join(' → ') + '</b> · 改任一行的“出场顺序”会自动重排起始时间' : '出场顺序：暂无启用的文字行';
+  }
+}
+
 /* ---------- 登录 / 初始化 ---------- */
 function showLogin() {
   $('#app').classList.add('hidden'); $('#login').classList.remove('hidden');
@@ -540,12 +603,14 @@ function renderText() {
     '<span class="knob"></span><div><b>' + (T.enabled ? '文字烟花已开启' : '无文字版（已注释掉全部文字）') + '</b>' +
     '<em>关闭后：2027 / 任意文字行都不出场、也不占净空区，礼花可以铺满整片天空（相当于无文字版）</em></div></label></section>';
   h += '<div class="lines ' + (T.enabled ? '' : 'disabled') + '">';
+  if (T.lines.length > 1) h += '<div class="note" id="orderSummary" style="margin:0 4px 12px"></div>';
   T.lines.forEach((ln, i) => { h += renderLine(ln, i); });
   h += '</div>';
   if (T.lines.length < 3) h += '<button class="btn dashed" data-action="addLine">＋ 再来一行（当前 ' + T.lines.length + ' 行，最多 3 行）</button>';
   else h += '<div class="note" style="text-align:center">已达到 3 行上限。删除一行后可再添加。</div>';
   $('#panelText').innerHTML = h;
   T.lines.forEach((_, i) => renderColorList(i));
+  syncLineTimingUI();
 }
 
 function renderLine(ln, i) {
@@ -562,7 +627,7 @@ function renderLine(ln, i) {
     (canDel ? '<button class="iconbtn danger" data-action="delLine" data-idx="' + i + '" title="删除这一行">✕</button>' : '') + '</div></div>' +
     '<div class="body">' +
       '<div class="row2">' +
-        '<label class="fld"><span>文字内容（≤24 字，每字一发礼花；字数增加会自动等比加宽，也可手动改 W“宽度”）</span>' +
+        '<label class="fld"><span>文字内容（≤24 字，每字一发礼花；字数增减会自动等比调整宽度，字形始终保持原始比例不变形）</span>' +
         '<input type="text" data-path="text.lines.' + i + '.text" value="' + esc(ln.text) + '" maxlength="24" placeholder="如 2027 / 新年快乐 / 万事如意" style="font-size:16px;padding:10px 12px;letter-spacing:.04em"></label>' +
         '<div class="colorbox"><span class="lbl">每字配色（按字循环，可拖亮度）</span><div class="colors" id="colors-' + i + '"></div>' +
         '<div><button class="btn tiny" data-action="addColor" data-idx="' + i + '">＋ 加一个颜色</button></div></div>' +
@@ -572,16 +637,17 @@ function renderLine(ln, i) {
         fld('高度 Y', 'text.lines.' + i + '.y', ln.y, { attrs: 'min="20" max="330" step="1"', title: '越大越高（第一行 2027 默认 160，新增第二行默认 210）' }) +
         fld('纵深 Z', 'text.lines.' + i + '.z', ln.z, { attrs: 'min="-220" max="100" step="1"', title: '负值更远、正值更近（默认 -62）' }) +
       '</div></div>' +
-      '<div class="grp"><h3>大小与密度</h3><div class="grid4">' +
-        fld('宽度 W', 'text.lines.' + i + '.width', ln.width, { attrs: 'min="30" max="640" step="1"', title: '整行文字占的世界宽度；想让字更大就调大它（每字宽约等于高度 H 最舒展，字数增加会自动加宽到最多 560）' }) +
-        fld('高度 H', 'text.lines.' + i + '.height', ln.height, { attrs: 'min="14" max="260" step="1"', title: '字高（世界单位）' }) +
+      '<div class="grp"><h3>大小与密度 <small>字形等比缩放，不会拉扯变形</small></h3><div class="grid4">' +
+        fld('宽度 W', 'text.lines.' + i + '.width', ln.width, { attrs: 'min="30" max="640" step="1"', title: '整行可用宽度上限（世界单位）。字号自动按等比放得下计算：每字格 = min(W ÷ 字数, H)；字数增减时会自动调整宽度（上限 560）' }) +
+        fld('高度 H', 'text.lines.' + i + '.height', ln.height, { attrs: 'min="14" max="260" step="1"', title: '字高上限（世界单位）；和 W 一起决定字号，字形始终保持原始比例' }) +
         fld('采样步距', 'text.lines.' + i + '.step', ln.step, { attrs: 'min="1" max="8" step="1"', title: '越小粒子越密越清楚（1 最密但最吃性能，默认 2~3）' }) +
         fld('粒子大小 下限', 'text.lines.' + i + '.sizeLo', ln.sizeLo, { attrs: 'min="0.1" max="4" step="0.01"' }) +
         fld('粒子大小 上限', 'text.lines.' + i + '.sizeHi', ln.sizeHi, { attrs: 'min="0.1" max="6" step="0.01"' }) +
         fld('爆心花心大小', 'text.lines.' + i + '.heartScale', ln.heartScale, { attrs: 'min="0.05" max="1.2" step="0.01"', title: '每个字炸开瞬间那朵放射礼花的相对大小' }) +
-      '</div></div>' +
-      '<div class="grp"><h3>出场节奏 <small>时间均相对“抵达全景机位”那一刻</small></h3><div class="grid4">' +
-        fld('起始秒', 'text.lines.' + i + '.start', ln.start, { attrs: 'min="0" max="14" step="0.01"', title: '这一行第一发礼花爆开的时刻（秒）' }) +
+      '</div><div class="note">每字占格 = min(W ÷ 字数, H)：W、H 任何一个偏小都会等比缩小，不会再被横向压扁或纵向拉长；想放大整行就同时调大 W 与 H（字数多时 W 会自动加宽到 560）。</div></div>' +
+      '<div class="grp"><h3>出场节奏 <small>时间均相对“抵达全景机位”那一刻；多行可直接用“出场顺序”自动排</small></h3><div class="grid4">' +
+        '<label class="fld"><span>出场顺序 <small>多行时谁先放</small></span><select data-order-line="' + i + '"></select></label>' +
+        fld('起始秒', 'text.lines.' + i + '.start', ln.start, { attrs: 'min="0" max="60" step="0.01"', title: '这一行第一发礼花爆开的时刻（秒）；改上面的“出场顺序”会自动重排，也可在这里手动微调' }) +
         fld('字间间隔 s', 'text.lines.' + i + '.gap', ln.gap, { attrs: 'min="0.08" max="1.5" step="0.01"', title: '相邻两个字依次炸开的间隔' }) +
         fld('升空时长 s', 'text.lines.' + i + '.rise', ln.rise, { attrs: 'min="0.5" max="3" step="0.01"', title: '礼花从湖面升到爆点的耗时' }) +
       '</div></div>' +
@@ -716,18 +782,42 @@ document.addEventListener('input', e => {
     if (el.type === 'checkbox') v = el.checked;
     else if (el.type === 'number' || el.type === 'range') { v = Number(el.value); if (el.value === '' || !isFinite(v)) return; }
     else v = el.value;
-    // 字数变多时按比例自动加宽（保持原来“每字宽度”不被挤扁；自动上限 560 留在默认镜头画幅内，仍可手动改 W）
+    // 字数增减时等比调整宽度：保持“每字占宽”稳定（增字自动加宽、删字自动收窄）；旧宽度若明显超过自然字高（历史遗留的过宽值）先按 H 收敛
     if (/^text\.lines\.\d+\.text$/.test(p)) {
       const oldLen = Array.from(String(getByPath(cfg, p) || '')).length;
       const newLen = Array.from(String(v) || '').length;
-      if (newLen > oldLen && oldLen > 0) {
+      if (oldLen > 0 && newLen > 0 && newLen !== oldLen) {
         const parts = p.split('.'); const ln = cfg.text.lines[Number(parts[2])];
         if (ln) {
-          const nw = Math.round(Math.max(30, Math.min(560, Number(ln.width || 0) * (newLen / oldLen))));
+          const h = Number(ln.height) || 36;
+          const oldW = Number(ln.width || 0);
+          const perOld = oldW / oldLen;
+          // 自然状态每字按 H 等比占格；若上一版宽度是被 560 上限截住的，恢复到自然字号而不是沿用被压小的每字宽度
+          const wasCapped = Math.abs(oldW - 560) <= 1 && oldLen * h > 560;
+          const per = wasCapped ? h : Math.min(perOld > 0 ? perOld : h, h);
+          const nw = Math.round(Math.max(30, Math.min(560, per * newLen)));
           if (nw !== ln.width) {
             ln.width = nw;
             const card = el.closest('.line');
             const wi = card && card.querySelector('input[data-path="' + p.replace(/\.text$/, '.width') + '"]');
+            if (wi) wi.value = nw;
+          }
+        }
+      }
+    } else if (/^text\.lines\.\d+\.height$/.test(p)) {
+      // 调字高 H 时如果原本 W ÷ 字数 ≈ 旧 H（自然等比匹配），宽度跟着同比例缩放，改 H 就能整体放大/缩小
+      const parts = p.split('.'); const ln = cfg.text.lines[Number(parts[2])];
+      const oldH = Number(getByPath(cfg, p));
+      const newH = Number(v);
+      if (ln && oldH > 0 && newH > 0) {
+        const len = Math.max(1, textCharCount(ln));
+        const per = Number(ln.width || 0) / len;
+        if (Math.abs(per - oldH) <= Math.max(2, oldH * 0.08)) {
+          const nw = Math.round(Math.max(30, Math.min(640, newH * len)));
+          if (nw !== ln.width) {
+            ln.width = nw;
+            const card = el.closest('.line');
+            const wi = card && card.querySelector('input[data-path="' + p.replace(/\.height$/, '.width') + '"]');
             if (wi) wi.value = nw;
           }
         }
@@ -757,6 +847,20 @@ document.addEventListener('input', e => {
 
 document.addEventListener('change', e => {
   const el = e.target; if (!cfg) return;
+  // 出场顺序下拉：把该行移动到目标出场位置，再按新顺序重排所有行的起始秒
+  if (el.dataset.orderLine !== undefined) {
+    const idx = Number(el.dataset.orderLine), target = Number(el.value);
+    const seq = orderedLineIdxs(); const from = seq.indexOf(idx);
+    if (from >= 0 && isFinite(target) && target >= 0 && target < seq.length && target !== from) {
+      seq.splice(from, 1); seq.splice(target, 0, idx);
+      reflowLineStarts(seq);
+      renderAll(); afterAnyChange();
+      const lines = cfg.text.lines;
+      const names = seq.map(i => '第' + (i + 1) + '行「' + (String(lines[i].text || '').slice(0, 8) || '空') + '」').join(' → ');
+      toast('出场顺序已更新：' + names);
+    } else { syncLineTimingUI(); }
+    return;
+  }
   if (el.dataset.path && (el.type === 'number' || el.type === 'checkbox')) {
     const p = el.dataset.path;
     if (el.type === 'number') {
@@ -785,6 +889,7 @@ function afterPathChange(el, p, v) {
     updateMasterVisual();
   } else if (/^text\.lines\.\d+\.enabled$/.test(p)) {
     const card = el.closest('.line'); if (card) card.classList.toggle('off', !v);
+    reflowLineStarts(); syncLineTimingUI();
   } else if (/^text\.lines\.\d+\.text$/.test(p)) {
     const i = Number(p.split('.')[2]); const ln = cfg.text.lines[i];
     const card = el.closest('.line');
@@ -793,6 +898,12 @@ function afterPathChange(el, p, v) {
       const t = card.querySelector('.ltxt'); if (t) t.textContent = ln.text || '（空）';
       card.querySelectorAll('.lcnt').forEach(x => x.textContent = chars);
     }
+    // 文本长度变化会改变这一行占用的节奏时长：按当前出场顺序重排后续行的起始秒，避免多行叠在一起
+    reflowLineStarts(); syncLineTimingUI();
+  } else if (/^text\.lines\.\d+\.gap$/.test(p)) {
+    reflowLineStarts(); syncLineTimingUI();
+  } else if (/^text\.lines\.\d+\.start$/.test(p)) {
+    syncLineTimingUI();
   } else if (p === 'fireworks.clearance.grow') {
     // 仅预览
   }
@@ -815,7 +926,7 @@ document.addEventListener('click', async e => {
       if (cfg.text.lines.length >= 3) return;
       const prev = cfg.text.lines[cfg.text.lines.length - 1];
       const prevLen = Array.from(prev.text || '').length || 1;
-      const start = Math.min(13.5, Number((prev.start + (prevLen - 1) * prev.gap + 0.46).toFixed(2)));
+      const start = Math.min(60, Number((prev.start + (prevLen - 1) * prev.gap + LINE_GAP).toFixed(2)));
       const newId = 'line' + (cfg.text.lines.length + 1);
       cfg.text.lines.push({
         id: newId, enabled: true, text: '新年快乐',
@@ -829,7 +940,8 @@ document.addEventListener('click', async e => {
         narrowSx: 0.7, narrowDx: 0, padX: 5, padY: 5
       });
       lineOpen[newId] = true;
-      renderAll(); afterAnyChange(); toast('已添加第 ' + cfg.text.lines.length + ' 行，可修改文字/位置/颜色');
+      reflowLineStarts();
+      renderAll(); afterAnyChange(); toast('已添加第 ' + cfg.text.lines.length + ' 行，可修改文字/位置/颜色；出场顺序可随时调整');
     }
     else if (act === 'toggleLine') {
       if (e.target.closest('.miniChk')) return;   // 点“启用”勾选框只切换开关，不折叠/展开
@@ -846,7 +958,9 @@ document.addEventListener('click', async e => {
     else if (act === 'delLine') {
       if (cfg.text.lines.length <= 1) return;
       if (!confirm('删除这一行文字？（保存发布后生效，可随时从版本历史回滚）')) return;
-      cfg.text.lines.splice(idx, 1); renderAll(); afterAnyChange();
+      cfg.text.lines.splice(idx, 1);
+      reflowLineStarts();
+      renderAll(); afterAnyChange();
     }
     else if (act === 'addColor') {
       const cols = cfg.text.lines[idx].colors;
