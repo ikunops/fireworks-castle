@@ -7,7 +7,7 @@
         "id": "digits",
         "enabled": true,
         "text": "2027",
-        "x": 0, "y": 172, "z": -62,
+        "x": 0, "y": 160, "z": -62,
         "width": 236, "height": 60,
         "start": 1.45, "gap": 0.46, "rise": 1.42,
         "font": "900 258px \"Times New Roman\", Georgia, \"Noto Serif SC\", serif",
@@ -22,26 +22,6 @@
         "rocketHead": [9.5, 7.6, 4.4], "rocketTrail": [4.6, 2.6, 1.0],
         "shellDeath": 0.95,
         "narrowSx": 0.69, "narrowDx": 0, "padX": 4, "padY": 5
-      },
-      {
-        "id": "name",
-        "enabled": true,
-        "text": "李茜婵",
-        "x": 0, "y": 226, "z": -62,
-        "width": 126, "height": 42,
-        "start": 3.31, "gap": 0.44, "rise": 1.22,
-        "font": "bold 254px \"SimSun\", \"Songti SC\", \"STSong\", \"Noto Serif SC\", \"Noto Serif CJK SC\", \"Source Han Serif SC\", serif",
-        "strokeW": 0, "step": 2, "sizeLo": 0.5, "sizeHi": 0.86,
-        "colors": [[3.75, 2.75, 1.25], [4.15, 1.0, 1.55], [3.25, 1.25, 3.0]],
-        "rockets": [[-64, 22], [0, 58], [64, 24]],
-        "heartScale": 0.46,
-        "rs": 36, "ghostsHead": 8,
-        "jX": 2, "jZ": 1.5, "jT": 0.32, "jV": 1.5, "trailVy": [-2.4, 0.4],
-        "sparkHeadLife": 0.25, "sparkHeadSize": 2.3,
-        "trailLife": [0.5, 0.9], "trailSize": [1.25, 1.7],
-        "rocketHead": [8.6, 7.0, 4.2], "rocketTrail": [4.4, 2.5, 0.95],
-        "shellDeath": 0.9,
-        "narrowSx": 0.78, "narrowDx": 16, "padX": 6, "padY": 6
       }
     ]
   },
