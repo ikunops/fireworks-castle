@@ -4202,7 +4202,7 @@ async function fwStartRecord() {
   fwPostState();
   let muxerMod = null;
   if (typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined') {
-    try { muxerMod = await import('./vendor/mp4-muxer.mjs'); } catch (e) { muxerMod = null; }
+    try { muxerMod = await import('./vendor/mp4-muxer.js'); } catch (e) { muxerMod = null; }
   }
   if (previewRecord !== rec) return;
   if (muxerMod) {
