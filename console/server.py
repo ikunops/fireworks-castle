@@ -96,7 +96,7 @@ def norm_line(ln, i):
     base['z'] = rnd(clamp_num(ln.get('z'), -220, 100, base['z']))
     base['width'] = rnd(clamp_num(ln.get('width'), 30, 640, base['width']))
     base['height'] = rnd(clamp_num(ln.get('height'), 14, 260, base['height']))
-    base['start'] = rnd(clamp_num(ln.get('start'), 0, 14, base['start']), 3)
+    base['start'] = rnd(clamp_num(ln.get('start'), 0, 60, base['start']), 3)
     base['gap'] = rnd(clamp_num(ln.get('gap'), 0.08, 1.5, base['gap']), 3)
     base['rise'] = rnd(clamp_num(ln.get('rise'), 0.5, 3.0, base['rise']), 3)
     base['font'] = as_str(ln.get('font'), base['font'], 200)

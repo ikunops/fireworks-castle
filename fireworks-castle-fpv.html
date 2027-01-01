@@ -2533,7 +2533,7 @@ function finaleTextRect() {
   const grow = Math.max(0, FWC.clearance.grow == null ? 1 : FWC.clearance.grow);
   const boxes = TL.map(L => ({
     x: (L.cfg.x || 0) + L.dx, y: L.cfg.y, z: L.cfg.z,
-    hw: L.cfg.width * 0.5 * L.sx + (L.cfg.padX == null ? 5 : L.cfg.padX) * grow,
+    hw: (L.layoutW == null ? L.cfg.width : L.layoutW) * 0.5 * L.sx + (L.cfg.padX == null ? 5 : L.cfg.padX) * grow,
     hh: L.cfg.height * 0.5 + (L.cfg.padY == null ? 5 : L.cfg.padY) * grow,
   }));
   let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
@@ -3035,6 +3035,8 @@ function makeTextMaterial(t0, gap) {
 }
 // 通用：把一串字符按“每个字一格”画进 canvas、采样成点精灵几何体（任意文字行共用）
 // 每个粒子记录：最终字形位置 position（x 以 0 为中心烘焙，由 uTextSx/uTextDx/uBaseX 变换）、所属字的爆心 aCenter、字序号 aDigit、飞散微扰 aVel、颜色 aColor
+// 关键：字形按等比缩放绘制——每个字在 300×300 的方格里按原始字体比例排版，世界坐标里每个字也保持正方形格子（边长 s = min(W/字数, H)），
+// 无论字数多少、W/H 如何设置都不会被横向或纵向拉扯变形；W 只决定整行可用宽度上限，超出 H 的部分自动居中收拢。
 function buildCharFireworkGeometry(chars, colors, centers, pos, W, H, font, strokeW = 0, step = 3, sizeLo = 0.95, sizeHi = 1.65) {
   const n = chars.length, cw = 300 * n, ch = 300;
   const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
@@ -3050,11 +3052,14 @@ function buildCharFireworkGeometry(chars, colors, centers, pos, W, H, font, stro
   const img = g.getImageData(0, 0, cw, ch).data;
   const P = [], C = [], Col = [], Vel = [], Dig = [], Sz = [], Sd = [];
   const cellW = cw / n;
+  const s = Math.max(0.5, Math.min(W / n, H));      // 世界坐标里每个字格子的等比边长（像素方格 -> 世界正方形）
   for (let y = 0; y < ch; y += step) for (let x = 0; x < cw; x += step) {
     if (img[(y * cw + x) * 4 + 3] < 120) continue;
     const di = Math.min(n - 1, Math.floor(x / cellW));       // 这个点属于第几个字（0..n-1）
-    const u = x / cw - 0.5, v = 0.5 - y / ch;
-    P.push((u + fr(-0.0016, 0.0016)) * W, pos.y + (v + fr(-0.0016, 0.0016)) * H, pos.z + fr(-2.0, 2.0));
+    const dx = (x - (di + 0.5) * cellW) / cellW;              // 格内归一化横向偏移 -0.5..0.5
+    const v = 0.5 - y / ch;                                   // 格内归一化纵向偏移 -0.5..0.5
+    const gx = ((di + 0.5) / n - 0.5) * (n * s);              // 该字爆心/字格中心（整行居中）
+    P.push(gx + (dx + fr(-0.0016, 0.0016)) * s, pos.y + (v + fr(-0.0016, 0.0016)) * s, pos.z + fr(-2.0, 2.0));
     C.push(centers[di].x, centers[di].y, centers[di].z);
     Dig.push(di);
     randUnit(_v1);
@@ -3073,9 +3078,10 @@ function buildCharFireworkGeometry(chars, colors, centers, pos, W, H, font, stro
   tg.setAttribute('aSeed', new THREE.Float32BufferAttribute(Sd, 1));
   return tg;
 }
-// 某一行第 i 个字的爆心（世界坐标；x 随该行 sx / dx 收窄平移，与着色器里的字形保持重合）
+// 某一行第 i 个字的爆心（世界坐标；x 随该行等比展开宽度 / sx 收窄 / dx 平移，与着色器里的字形保持重合）
 function lineCharCenter(L, i) {
-  return new THREE.Vector3((L.cfg.x || 0) + ((i + 0.5) / L.chars.length - 0.5) * L.cfg.width * L.sx + L.dx, L.cfg.y, L.cfg.z);
+  const effW = L.layoutW == null ? L.cfg.width : L.layoutW;
+  return new THREE.Vector3((L.cfg.x || 0) + ((i + 0.5) / L.chars.length - 0.5) * effW * L.sx + L.dx, L.cfg.y, L.cfg.z);
 }
 function buildTextLines() {
   if (!CFG.text.enabled) return;
@@ -3083,16 +3089,20 @@ function buildTextLines() {
     if (cfg.enabled === false) return;
     const chars = Array.from(String(cfg.text || '')).slice(0, TEXT_MAX_CHARS);
     if (!chars.length) return;
+    const n = chars.length;
+    // 等比自适应：每个字格 = min(整行宽度上限 / 字数, 字高上限)，整行居中，杜绝字形被拉宽或拉高
+    const cell = Math.max(0.5, Math.min(Number(cfg.width) / n, Number(cfg.height)));
+    const layoutW = cell * n;
     const cols = (Array.isArray(cfg.colors) && cfg.colors.length) ? cfg.colors : FW_DEFAULT_CONFIG.text.lines[0].colors;
     const colors = chars.map((_, i) => fwColor(cols[i % cols.length]));
     const pos = new THREE.Vector3(0, cfg.y, cfg.z);
-    const centersBase = chars.map((_, i) => new THREE.Vector3(((i + 0.5) / chars.length - 0.5) * cfg.width, cfg.y, cfg.z));
+    const centersBase = chars.map((_, i) => new THREE.Vector3(((i + 0.5) / n - 0.5) * layoutW, cfg.y, cfg.z));
     const t0 = T_FAR + cfg.start;
     const mat = makeTextMaterial(t0, cfg.gap);
     mat.uniforms.uBaseX.value = cfg.x || 0;
-    const geo = buildCharFireworkGeometry(chars.join(''), colors, centersBase, pos, cfg.width, cfg.height, cfg.font, cfg.strokeW || 0, Math.max(1, Math.round(cfg.step || 3)), cfg.sizeLo, cfg.sizeHi);
+    const geo = buildCharFireworkGeometry(chars.join(''), colors, centersBase, pos, layoutW, cfg.height, cfg.font, cfg.strokeW || 0, Math.max(1, Math.round(cfg.step || 3)), cfg.sizeLo, cfg.sizeHi);
     const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 6; scene.add(pts);
-    TL.push({ cfg, chars, colors, mat, pts, geoCount: geo.attributes.position.count, sx: 1, dx: 0, t0, idx: TL.length });
+    TL.push({ cfg, chars, colors, mat, pts, geoCount: geo.attributes.position.count, sx: 1, dx: 0, t0, idx: TL.length, cell: cell, layoutW: layoutW });
   });
 }
 buildTextLines();
