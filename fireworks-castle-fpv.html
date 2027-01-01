@@ -730,7 +730,6 @@ const QLT = {
   extraDetail: !IS_MOBILE_DEVICE,  // 递归细化：窗棂/滴水/牛腿/冰棱/氛围微粒 + 做旧/泥浆/积雪 GLSL + 泥浆遮罩贴图
   ssao: !IS_MOBILE_DEVICE,         // 环境光遮蔽 SSAO（复用主 RenderPass 深度，零额外场景渲染）
   godRays: !IS_MOBILE_DEVICE,      // 体积光：月光径向 god-ray 散射
-  motionBlur: !IS_MOBILE_DEVICE,   // 运动模糊：相机旋转重投影多采样（全屏方向模糊）
 };
 let rot90 = false;
 let VIEW_W = window.innerWidth, VIEW_H = window.innerHeight;
@@ -6193,47 +6192,26 @@ composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 // 调色放在 OutputPass 之后的显示空间：S 曲线对比、冷暗部/暖高光分离、轻微提饱和、暗角与细颗粒
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uSpeed: { value: 0 }, uAspect: { value: VIEW_W / VIEW_H }, uContrast: { value: LOOK.contrast }, uSat: { value: LOOK.saturation }, uMotion: { value: 0 }, uGod: { value: 0 }, uMoonUv: { value: new THREE.Vector2(0.35, 0.72) }, uCurProjInv: { value: new THREE.Matrix4() }, uCurCamWorld: { value: new THREE.Matrix4() }, uPrevView: { value: new THREE.Matrix4() }, uPrevProj: { value: new THREE.Matrix4() } },
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uSpeed: { value: 0 }, uAspect: { value: VIEW_W / VIEW_H }, uContrast: { value: LOOK.contrast }, uSat: { value: LOOK.saturation }, uGod: { value: 0 }, uMoonUv: { value: new THREE.Vector2(0.35, 0.72) } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float uTime; uniform float uSpeed; uniform float uAspect; uniform float uContrast; uniform float uSat; varying vec2 vUv;
-    ${QLT.extraDetail ? 'uniform float uMotion; uniform float uGod; uniform vec2 uMoonUv; uniform mat4 uCurProjInv; uniform mat4 uCurCamWorld; uniform mat4 uPrevView; uniform mat4 uPrevProj;' : ''}
+    ${QLT.extraDetail ? 'uniform float uGod; uniform vec2 uMoonUv;' : ''}
     float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     void main(){
       vec2 uv = vUv; vec2 c = uv - 0.5; float r2 = dot(c, c);
       // 保持画面几何原样：不做桶形畸变 / 径向色散（会把月亮拉成椭圆、把 castle 边缘拉虚）
-      // 桌面高档：相机运动模糊 = 沿相机旋转重投影方向多采样（非假径向拖影，静止/全景定格自动归零）
-      ${QLT.extraDetail ? `vec3 col;
-      if (uMotion > 0.002) {
-        vec4 vpd = uCurProjInv * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
-        vec3 dirV = normalize(vpd.xyz / max(abs(vpd.w), 1e-5));
-        vec3 dirW = normalize((uCurCamWorld * vec4(dirV, 0.0)).xyz);
-        vec4 pv = uPrevProj * (uPrevView * vec4(dirW, 0.0));
-        if (pv.w > 0.0001) {
-          vec2 puv = pv.xy / pv.w * 0.5 + 0.5;
-          vec2 dlt = (puv - uv) * uMotion;
-          float dl = length(dlt);
-          if (dl > 0.0001) {
-            dlt *= min(1.0, 0.016 / dl);
-            // 14 次采样 + 固定屏幕空间抖动（不带时间）：采样点间距压到 1px 内，亮火星拖成连续光线而不是一串虚点；
-            // 相邻像素用固定 IGN 相位交错，不随时间变化，避免“光线闪/抖动噪点”
-            float jitM = fract(52.9829189 * fract(dot(gl_FragCoord.xy + vec2(17.0, 5.0), vec2(0.06711056, 0.00583715))));
-            col = vec3(0.0);
-            for (int mi = 0; mi < 14; mi++) col += texture2D(tDiffuse, clamp(uv + dlt * ((float(mi) + jitM) / 14.0 - 0.5), vec2(0.001), vec2(0.999))).rgb;
-            col /= 14.0;
-          } else col = texture2D(tDiffuse, uv).rgb;
-        } else col = texture2D(tDiffuse, uv).rgb;
-      } else col = texture2D(tDiffuse, uv).rgb;
-      // 桌面高档：体积光（月光径向 god-ray，12 采样；只有高亮区才散射出光柱）
+      // 注：运动模糊已移除（桌面档不再做任何重投影/多采样拖影，避免亮火星串点/闪烁）
+      // 桌面高档：体积光（月光径向 god-ray，16 采样；只有高亮区才散射出光柱）
+      ${QLT.extraDetail ? `vec3 col = texture2D(tDiffuse, uv).rgb;
       if (uGod > 0.002) {
         vec2 toLight = uMoonUv - uv;
         float distL = length(toLight);
-        // 固定屏幕空间抖动（IGN），绝不能带 uTime：否则每帧抖动图案变化，月光光柱会一直“闪/噪点闪烁”
-        float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        // 20 个等距采样、不用任何随机抖动（也不带 uTime）：既没有逐帧噪点闪，也没有固定抖动在慢速漂移镜头下的“沙沙”蠕动
         vec3 shaft = vec3(0.0);
         float wsum = 0.0;
-        for (int gi = 0; gi < 16; gi++) {
-          float t = (float(gi) + jit) / 16.0;
+        for (int gi = 0; gi < 20; gi++) {
+          float t = (float(gi) + 0.5) / 20.0;
           vec2 p = uv + toLight * t * 0.88;
           float w = (1.0 - t) * (1.0 - t) + 0.06;
           vec3 s = texture2D(tDiffuse, clamp(p, vec2(0.001), vec2(0.999))).rgb;
@@ -6275,10 +6253,9 @@ let BLOOM_Q = QLT.bloomScale;
   composer.setSize(VIEW_W, VIEW_H);
 })();
 
-// —— 桌面高档 FX 状态更新：SSAO 投影矩阵 / 体积光月球屏幕坐标 / 运动模糊重投影上一帧相机 ——
-const _fxMoon = new THREE.Vector3(), _fxPrevQuat = new THREE.Quaternion(), _fxPrevProj = new THREE.Matrix4(), _fxRotM = new THREE.Matrix4();
-let _fxHasPrev = false, _fxPrevSimT = -999;
-function updateDesktopFx(dt, still) {
+// —— 桌面高档 FX 状态更新：SSAO 投影矩阵 / 体积光月球屏幕坐标（运动模糊已整段移除）——
+const _fxMoon = new THREE.Vector3();
+function updateDesktopFx() {
   if (!QLT.extraDetail) return;
   camera.updateMatrixWorld();
   if (ssaoPass) {
@@ -6292,19 +6269,6 @@ function updateDesktopFx(dt, still) {
     gradePass.uniforms.uMoonUv.value.set(_fxMoon.x * 0.5 + 0.5, _fxMoon.y * 0.5 + 0.5);
     gradePass.uniforms.uGod.value = 0.48 * vis;
   } else gradePass.uniforms.uGod.value = 0;
-  let motion = 0;
-  const jump = !_fxHasPrev || !!still || !(dt > 0) || dt > 0.12 || Math.abs(simTime - _fxPrevSimT) > 0.3;
-  if (QLT.motionBlur && !jump) {
-    const dotq = Math.abs(_fxPrevQuat.dot(camera.quaternion));
-    const angSpeed = 2 * Math.acos(clamp(dotq, 0, 1)) / dt;
-    motion = clamp(angSpeed * 0.60, 0, 1);
-  }
-  gradePass.uniforms.uMotion.value = motion;
-  gradePass.uniforms.uCurProjInv.value.copy(camera.projectionMatrixInverse);
-  gradePass.uniforms.uCurCamWorld.value.copy(_fxRotM.makeRotationFromQuaternion(camera.quaternion));
-  gradePass.uniforms.uPrevView.value.copy(_fxRotM.makeRotationFromQuaternion(_fxPrevQuat).transpose());
-  gradePass.uniforms.uPrevProj.value.copy(_fxPrevProj);
-  _fxPrevQuat.copy(camera.quaternion); _fxPrevProj.copy(camera.projectionMatrix); _fxPrevSimT = simTime; _fxHasPrev = true;
 }
 
 /* =========================================================================
@@ -6902,7 +6866,7 @@ function advanceAndRender(dt, opts) {
   water.material.uniforms.uTime.value = simTime; water.material.uniforms.uCam.value.copy(camera.position);
   skyMat.uniforms.uTime.value = simTime;
   gradePass.uniforms.uTime.value = simTime; gradePass.uniforms.uSpeed.value = lerp(gradePass.uniforms.uSpeed.value, spN, clamp(dt * 3, 0, 1));
-  updateDesktopFx(dt, false);
+  updateDesktopFx();
   for (let _gi = 0; _gi < gyTimeShaders.length; _gi++) gyTimeShaders[_gi].uniforms.uTime.value = simTime;
   // 云层缓慢漂移
   for (const c of clouds) {
@@ -6990,7 +6954,7 @@ window.__CASTLE__ = {
   pull: { p0: _PULL_P0, q0: _PULL_Q0, q1: FAR_QUAT, tangent: PULL_TANGENT, get alpha() { return PULL_ALPHA; }, get spinP() { return PULL_SPIN_P; } },
   fit: { get narrow() { return viewNarrow; }, get textSx() { return TL[0] ? TL[0].sx : 1; }, get farFov() { return farFovDyn; }, apply: applyViewFit },
   trees: treeStats,
-  quality: { get tier() { return QLT.tier; }, get dpr() { return +dynDpr.toFixed(2); }, get cap() { return DPR_CAP; }, get bloomScale() { return BLOOM_Q; }, get shadowFrozen() { return moonLight.shadow.autoUpdate === false; }, get ssao() { return !!ssaoPass; }, get detail() { return QLT.extraDetail; }, get god() { return gradePass.uniforms.uGod ? +gradePass.uniforms.uGod.value.toFixed(3) : 0; }, get motion() { return gradePass.uniforms.uMotion ? +gradePass.uniforms.uMotion.value.toFixed(3) : 0; } },
+  quality: { get tier() { return QLT.tier; }, get dpr() { return +dynDpr.toFixed(2); }, get cap() { return DPR_CAP; }, get bloomScale() { return BLOOM_Q; }, get shadowFrozen() { return moonLight.shadow.autoUpdate === false; }, get ssao() { return !!ssaoPass; }, get detail() { return QLT.extraDetail; }, get god() { return gradePass.uniforms.uGod ? +gradePass.uniforms.uGod.value.toFixed(3) : 0; } },
   fx: { get ssao() { return ssaoPass; }, get grade() { return gradePass; } },
   get time() { return simTime; }, set time(v) { simTime = v; timeU.value = v; },
   pause(v = true) { paused = v; }, setMode, triggerFinale,
@@ -7123,7 +7087,7 @@ async function fwCaptureShot() {
   try {
     const sz = fwExportSize(2560);
     fwBeginExport(sz.w, sz.h);
-    updateDesktopFx(0, true);
+    updateDesktopFx();
     composer.render(0);
     const dataUrl = canvas.toDataURL('image/png');
     fwEndExport();
