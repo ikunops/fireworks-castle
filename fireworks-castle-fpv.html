@@ -2916,30 +2916,42 @@ function fwHillRing(b, R, hMin, hMax, colLowHex, colHighHex, seed, freq, baseY, 
 /* —— 雪岭山脉（雪峰古堡用）：径向坡面的实体环形山体（连续山脊 + 脊状噪声尖峰 + 雪线 + 月光块面），
    比一圈竖直纸片/孤立圆锥更像真实雪山：从空中看是有体积的山脉，从地面看是连绵雪岭 —— */
 function fwSnowRange(R, hMin, hMax, seed, freq, baseY, halfW, snowLine, colLowHex, colMidHex, snowHex) {
-  const segs = 240, rowsI = 5, rowsO = 4, cols = rowsI + rowsO + 1;
-  const cLow = new THREE.Color(colLowHex), cMid = new THREE.Color(colMidHex), cSnow = new THREE.Color(snowHex), tc = new THREE.Color();
+  const segs = 320, rowsI = 6, rowsO = 5, cols = rowsI + rowsO + 1;
+  const cLow = new THREE.Color(colLowHex), cMid = new THREE.Color(colMidHex), cSnow = new THREE.Color(snowHex), cRock = new THREE.Color(0x16253c), tc = new THREE.Color();
   const hAt = (th) => {
     const nx = Math.cos(th) * freq, nz = Math.sin(th) * freq;
     const n = fbm2(nx + seed, nz - seed * 1.3, 5);
-    const rid = 1 - Math.abs(fbm2(nx * 1.7 + seed * 2.1 + 5.2, nz * 1.7 - seed + 1.3, 4) * 2 - 1);
-    const pk = Math.pow(Math.abs(Math.sin(th * 9 + seed * 2.2)), 4) * 0.22 + Math.pow(Math.abs(Math.sin(th * 17 - seed)), 5) * 0.16 + Math.pow(Math.abs(Math.sin(th * 29 + seed * 1.3)), 4) * 0.08;
-    return hMin + (hMax - hMin) * clamp(rid * 0.72 + n * 0.3 + pk - 0.1, 0, 1.14);
+    const rid = 1 - Math.abs(fbm2(nx * 1.9 + seed * 2.1 + 5.2, nz * 1.9 - seed + 1.3, 4) * 2 - 1);
+    const rid2 = 1 - Math.abs(fbm2(nx * 4.1 - seed * 1.7, nz * 4.1 + seed * 2.6, 3) * 2 - 1);
+    const pk = Math.pow(rid2, 2.2) * 0.2;
+    return hMin + (hMax - hMin) * clamp(rid * 0.62 + n * 0.26 + pk + rid2 * 0.14 - 0.12, 0, 1.2);
+  };
+  const yAt = (x, z) => {
+    const th = Math.atan2(x, z), rr = Math.hypot(x, z);
+    let t;
+    if (rr <= R) t = clamp((rr - (R - halfW)) / halfW, 0, 1); else t = 1 - clamp((rr - R) / (halfW * 1.15), 0, 1);
+    return baseY + hAt(th) * Math.pow(t, 1.15);
   };
   const pos = [], col = [], idx = [];
   for (let i = 0; i <= segs; i++) {
     const th = i / segs * TAU, h = hAt(th);
     const nx = Math.cos(th) * freq, nz = Math.sin(th) * freq;
-    const nS = fbm2(nx * 4.1 + seed, nz * 4.1 + 3.7, 3) - 0.5;
-    const nd = -0.61 * Math.sin(th) - 0.79 * Math.cos(th);     // 月光方向（西北偏上）在环上的受光分量
+    const nS = fbm2(nx * 4.3 + seed, nz * 4.3 + 3.7, 3) - 0.5;
+    const nR = fbm2(nx * 9.7 + 1.7, nz * 9.7 - seed, 3) - 0.5;
+    const nd = -0.61 * Math.sin(th) - 0.79 * Math.cos(th);
     const azShade = 0.70 + 0.36 * clamp(nd + nS * 0.55, -1, 1);
+    const rOff = (fbm2(nx * 1.35 + seed * 0.7, nz * 1.35 + 2.2, 3) - 0.5) * halfW * 0.5;   // 山脊半径摆动，打破正圆环带感
     for (let k = 0; k < cols; k++) {
       let r, t;
-      if (k <= rowsI) { t = k / rowsI; r = lerp(R - halfW, R, t); }
-      else { t = 1 - (k - rowsI) / rowsO; r = lerp(R, R + halfW * 1.15, (k - rowsI) / rowsO); }
-      const y = baseY + h * Math.pow(t, 1.18);
+      if (k <= rowsI) { t = k / rowsI; r = lerp(R - halfW, R + rOff, t); }
+      else { t = 1 - (k - rowsI) / rowsO; r = lerp(R + rOff, R + halfW * 1.15 + rOff, (k - rowsI) / rowsO); }
+      const y = baseY + h * Math.pow(t, 1.15) * (1 + 0.1 * Math.sin(th * 37 + k * 1.3 + seed));
       pos.push(Math.sin(th) * r, y, Math.cos(th) * r);
       tc.copy(cLow).lerp(cMid, Math.pow(t, 0.9));
-      const sv = smoothstep(snowLine - 0.10, snowLine + 0.16, t + nS * 0.22);
+      let sv = smoothstep(snowLine - 0.10, snowLine + 0.16, t + nS * 0.26 + nR * 0.16);
+      sv *= 0.62 + 0.38 * smoothstep(-0.25, 0.2, nR + nS * 0.4);
+      const sk = smoothstep(0.16, 0.4, nR + (0.5 - t) * 0.1) * (1 - smoothstep(snowLine - 0.12, snowLine, t));
+      tc.lerp(cRock, clamp(sk, 0, 0.55));
       tc.lerp(cSnow, clamp(sv, 0, 0.9));
       tc.multiplyScalar(azShade * (0.86 + 0.22 * t) * (0.9 + 0.2 * (nS + 0.5)));
       col.push(tc.r, tc.g, tc.b);
@@ -2954,7 +2966,8 @@ function fwSnowRange(R, hMin, hMax, seed, freq, baseY, halfW, snowLine, colLowHe
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx);
   const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: true, side: THREE.DoubleSide }));
-  m.frustumCulled = false; scene.add(m); return m;
+  m.frustumCulled = false; scene.add(m);
+  return { R, halfW, baseY, hAt, yAt };
 }
 
 /* —— 实体雪峰群（雪峰古堡用）：用 7 棱锥体堆叠出远近三层山群（顶点色渐变 + 雪线），
@@ -3457,6 +3470,26 @@ function buildGuiyangScene() {
       if (k % 2 === 0) fwRoundTree(sb, s * 142.8, 2.2, zz + 12, 6.6 + (k % 3) * 0.8, 2.4, k % 3 ? 'hedge' : 'hedgeLight', rnd);
     }
     for (let k = 0; k < 9; k++) fwRoundTree(sb, s * 151.5, 2.2, -8 + k * 40 + (k % 2) * 9, 7.2, 2.7, 'hedge', rnd);
+    fwHedgeSeg(sb, 'hedge', s * 146.5, -16, s * 146.5, 322, 2.2, 1.15, 1.35);       // 江岸绿篱带
+    fwHedgeSeg(sb, 'hedgeLight', s * 158.0, -16, s * 158.0, 322, 2.2, 0.95, 1.15);  // 内侧浅色绿篱
+    for (let k = 0; k < 6; k++) {                                                   // 江岸花坛
+      const fz = 16 + k * 56;
+      fwFB(sb, 'marble', 5.6, 0.45, 5.6, s * 140.5, 2.2, fz);
+      sb.add(G.sph(1, 10, 6), 'flowerGold', T(s * 140.5, 2.86, fz, 0, 0, 0, 2.1, 0.5, 2.1));
+      sb.add(G.sph(0.6, 8, 5), 'flowerRose', T(s * 140.5, 3.1, fz, 0, 0, 0, 1.2, 0.42, 1.2));
+    }
+  }
+  // 宫后大陆滨湖绿篱带
+  fwHedgeSeg(sb, 'hedge', -384, -88.5, 384, -88.5, 2.4, 1.1, 1.35);
+  fwHedgeSeg(sb, 'hedge', -384, -101.5, 384, -101.5, 2.4, 1.1, 1.35);
+  // 湖面游船（木船身 + 石色甲板 + 白色船篷 + 船头船尾灯笼）
+  for (const [bx, bz, br] of [[-46, 41, 0.35], [52, 46, -0.25], [-86, 74, 0.5], [76, 88, -0.4], [-22, 66, 0.15], [30, 58, -0.1]]) {
+    const dirx = Math.cos(br), dirz = -Math.sin(br);
+    sb.add(G.box(5.8, 0.72, 2.3), 'wood', T(bx, 0.32, bz, 0, br, 0));
+    sb.add(G.box(5.2, 0.14, 1.9), 'honeyStone', T(bx, 0.74, bz, 0, br, 0));
+    sb.add(G.box(2.5, 0.86, 1.8), 'baiTrim', T(bx - dirx * 0.9, 1.24, bz - dirz * 0.9, 0, br, 0));
+    sb.add(G.sph(0.26, 6, 5), 'lampGold', T(bx + dirx * 2.5, 1.15, bz + dirz * 2.5));
+    sb.add(G.sph(0.22, 6, 5), 'lampGold', T(bx - dirx * 2.5, 1.1, bz - dirz * 2.5));
   }
   // 零散城市灯点
   for (let i = 0; i < 120; i++) {
@@ -3531,14 +3564,25 @@ function buildAlpineScene() {
     const crag = new THREE.Mesh(cg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .97, metalness: .02 }));
     crag.receiveShadow = true; crag.castShadow = true; root.add(crag);
   }
-  // 雪山：三层连续的雪岭山脉（实心环状山体带脊状尖峰）+ 嵌在山脊上的细长雪峰锥，全部在 R≥470 以外，湖面开阔、航线不撞山
-  fwSnowRange(470, 18, 58, 21.3, 4.2, -8, 88, 0.72, 0x091524, 0x27405f, 0xb9cbe4);
+  // 雪山：四层连续雪岭（实心环状山体，山脊线摆动 + 多频脊状尖峰 + 雪沟岩脊切碎 + 裸岩条带；无独立三角锥）
+  const rangeNear = fwSnowRange(470, 18, 58, 21.3, 4.2, -8, 88, 0.72, 0x091524, 0x27405f, 0xb9cbe4);
   fwSnowRange(650, 36, 112, 13.7, 3.2, -10, 120, 0.62, 0x0a1626, 0x2c4a70, 0xc9d8ec);
   fwSnowRange(860, 62, 190, 4.2, 2.6, -12, 160, 0.54, 0x0d1c30, 0x33547c, 0xd6e2f4);
   fwSnowRange(1120, 110, 290, 9.4, 2.0, -14, 200, 0.48, 0x12223a, 0x3b5f88, 0xdde8f8);
-  fwPeakRing(468, 22, 52, 108, 7.1, -8, 0x18294a, 0x45648f, 0x89a6cc, 0.50, 0xe2ecfa, 0.42, 0.62);
-  fwPeakRing(648, 26, 86, 172, 3.3, -10, 0x1b2e52, 0x4c6c98, 0x93aed2, 0.46, 0xe6effb, 0.40, 0.60);
-  fwPeakRing(858, 28, 120, 250, 8.6, -12, 0x1f345c, 0x5476a4, 0x9db6d8, 0.42, 0xeaf2fc, 0.38, 0.58);
+  // 山麓环境：雪线以下的针叶林带（沿最近一圈雪岭内坡低位）+ 水线礁石与积雪岸石
+  {
+    for (let i = 0; i < 460; i++) {
+      const th = rnd() * TAU, rr = rangeNear.R - rangeNear.halfW + rnd() * rangeNear.halfW * 0.66;
+      const x = Math.sin(th) * rr, z = Math.cos(th) * rr, y = rangeNear.yAt(x, z);
+      if (y < 0.5 || y > 17) continue;
+      fwPine(b, x, y - 0.3, z, 5.2 + rnd() * 5.2, 0.6 + rnd() * 0.5);
+    }
+    for (let i = 0; i < 54; i++) {
+      const th = rnd() * TAU, rr = rangeNear.R - rangeNear.halfW - rnd() * 18;
+      const x = Math.sin(th) * rr, z = Math.cos(th) * rr;
+      b.add(G.sph(1.0 + rnd() * 1.9, 7, 5), i % 3 === 0 ? 'alpineStone' : 'alpineDark', T(x, 0.15 + rnd() * 0.45, z, 0, rnd() * 6, 0, 1, 0.5 + rnd() * 0.35, 1));
+    }
+  }
 
   /* —— 哥特圣城：整体放大 1.3 倍（城堡几何单独成组 cityG），下方砌深城台 —— */
   const GY = Y0, zF = 10;
@@ -3914,12 +3958,37 @@ function buildManorScene() {
   const hillNear = fwHillRing(b, 410, 8, 24, 0x0c1714, 0x243b2b, 3.1, 3.4, -5, 105, 260, 0.30);
   fwHillRing(b, 590, 16, 46, 0x0d1a1c, 0x2a4034, 8.8, 2.8, -6, 135, 200, 0.22);
   fwHillRing(b, 780, 28, 84, 0x121e2a, 0x33504c, 12.9, 2.2, -6, 165, 120, 0.28);
-  for (let i = 0; i < 34; i++) {
+  // 山谷坡脚的村舍（石墙+红瓦+烟囱+暖窗）与坡上零星灯火，环湖岸灌木/芦苇带
+  function mnCottage(x, y, z, w, d, h) {
+    fwFB(b, 'honeyStone', w, h, d, x, y - 0.6, z);
+    fwFB(b, 'whiteTrim', w + 0.35, 0.32, d + 0.35, x, y + h - 0.32, z);
+    b.add(fwGableGeo(w + 0.8, h * 0.62, d + 0.8), 'tileRed', T(x, y + h, z));
+    fwFB(b, 'brickRed', 0.75, 1.9, 0.75, x + w * 0.24, y + h + h * 0.16, z - d * 0.16);
+    fwWin(b, 'winClassicWarm', x - w * 0.18, y + h * 0.42, z + d / 2 + 0.05, w * 0.36, h * 0.44);
+    fwWin(b, 'winClassicWarm', x + w * 0.24, y + h * 0.42, z + d / 2 + 0.05, w * 0.26, h * 0.44);
+  }
+  let mnHouses = 0;
+  for (let i = 0; i < 100 && mnHouses < 12; i++) {
+    const th = rnd() * TAU, rr = 410 + (rnd() - 0.5) * 130;
+    if (Math.abs(Math.atan2(Math.sin(th), Math.cos(th))) < 0.42) continue;
+    const vx = Math.sin(th) * rr, vz = Math.cos(th) * rr, vy = hillNear.yAt(vx, vz);
+    if (vy < 1.6 || vy > 13) continue;
+    mnCottage(vx, vy, vz, 3.4 + rnd() * 1.8, 2.8 + rnd() * 1.3, 2.1 + rnd() * 0.8);
+    b.add(G.sph(0.42, 5, 4), i % 2 ? 'lampWarmWhite' : 'lampGold', T(vx + 3.2, vy + 1.0, vz + 0.8));
+    mnHouses++;
+  }
+  for (let i = 0; i < 20; i++) {
     const th = rnd() * TAU, rr = 410 + (rnd() - 0.5) * 150;
     const vx = Math.sin(th) * rr, vz = Math.cos(th) * rr, vy = hillNear.yAt(vx, vz);
     if (vy < 0.6) continue;
-    b.add(G.sph(0.44, 5, 4), i % 3 ? 'lampWarmWhite' : 'lampGold', T(vx, vy + 0.9, vz));
-    b.add(G.sph(0.3, 5, 4), 'lampWarmWhite', T(vx + 2.6, vy + 0.6, vz + 1.4));
+    b.add(G.sph(0.4, 5, 4), 'lampWarmWhite', T(vx, vy + 0.9, vz));
+  }
+  for (let i = 0; i < 260; i++) {                                    // 近山坡脚水岸灌木/芦苇带
+    const th = rnd() * TAU, rr = 303 + rnd() * 36;
+    const vx = Math.sin(th) * rr, vz = Math.cos(th) * rr, vy = hillNear.yAt(vx, vz);
+    if (vy < 0.15 || vy > 4.5) continue;
+    if (i % 7 === 0) fwRoundTree(b, vx, vy - 0.4, vz, 3.4 + rnd() * 2.4, 1.5 + rnd() * 0.7, i % 2 ? 'hedge' : 'hedgeLight', rnd);
+    else b.add(G.sph(0.8 + rnd() * 0.9, 6, 5), i % 4 === 0 ? 'hedgeLight' : 'hedge', T(vx, vy + 0.5, vz, 0, rnd() * 6, 0, 1.25, 0.8, 1.25));
   }
 
   /* —— 府邸石台（128 宽）、正面大台阶与前露台栏杆 —— */
