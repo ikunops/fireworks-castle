@@ -675,20 +675,45 @@ let DPR = Math.min(window.devicePixelRatio || 1, 1.5);
 renderer.setPixelRatio(DPR);
 renderer.setSize(VIEW_W, VIEW_H);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.02;
-renderer.setClearColor(0x02030a, 1);
+renderer.toneMapping = THREE.AgXToneMapping;       // AgX：高光滚降更柔和、保留烟花色彩，不再一炸就糊成白团
+renderer.toneMappingExposure = 1.12;
+renderer.setClearColor(0x01020a, 1);
+// 真实阴影：月光投射 + PCF 软边（由月光的平行光产生建筑自阴影与地面落影，去掉“贴图平面”的塑料感）
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0x060a1b, 0.00125);
+scene.fog = new THREE.FogExp2(0x070b19, 0.00135);
 const camera = new THREE.PerspectiveCamera(84, VIEW_W / VIEW_H, 0.08, 2200);
 camera.position.set(42, 44, 112);
 
-// 让 PBR 材质（金属、屋顶）有柔和的夜空反射
+// 程序化夜空环境贴图（不用室内 RoomEnvironment，避免暖白反光把石材和金属染成粉彩塑料）
 try {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;
-  scene.environmentIntensity = 0.22;
+  const envScene = new THREE.Scene();
+  const envDome = new THREE.Mesh(new THREE.SphereGeometry(20, 32, 16), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `varying vec3 vDir;
+      void main(){
+        vec3 d = normalize(vDir); float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+        vec3 zenith = vec3(0.010, 0.022, 0.070);
+        vec3 mid = vec3(0.024, 0.036, 0.110);
+        vec3 horizon = vec3(0.085, 0.052, 0.120);
+        vec3 col = mix(horizon, mid, smoothstep(0.46, 0.64, h));
+        col = mix(col, zenith, smoothstep(0.62, 0.96, h));
+        col = mix(vec3(0.006, 0.007, 0.014), col, smoothstep(0.30, 0.52, h));
+        gl_FragColor = vec4(col, 1.0);
+      }`
+  }));
+  envScene.add(envDome);
+  // 冷月光反射板 + 地平线暖色反光板，让屋顶/金饰有方向明确的冷暖高光
+  const moonPanel = new THREE.Mesh(new THREE.CircleGeometry(2.6, 24), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.6, 3.8) }));
+  moonPanel.position.set(-9, 10, -12); moonPanel.lookAt(0, 0, 0); envScene.add(moonPanel);
+  const warmPanel = new THREE.Mesh(new THREE.CircleGeometry(4.5, 24), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.42, 0.20, 0.08) }));
+  warmPanel.position.set(2, -1, 14); warmPanel.lookAt(0, 0, 0); envScene.add(warmPanel);
+  scene.environment = pmrem.fromScene(envScene, 0.035).texture;
+  scene.environmentIntensity = 0.62;
   pmrem.dispose();
 } catch (e) { console.warn('env skipped', e); }
 
@@ -747,6 +772,64 @@ const roofTex = makeCanvasTex(512, 512, (g, w, h) => {
   }
   for (let i = 0; i < 5000; i++) { g.fillStyle = r() > 0.5 ? 'rgba(0,0,0,.06)' : 'rgba(255,255,255,.07)'; g.fillRect(r() * w, r() * h, 1 + r() * 2, 1 + r() * 2); }
 }, { repeat: [2.8, 2.8] });
+
+// —— 法线贴图 / 粗糙度贴图：直接由上面两张程序化颜色贴图的高度/明暗推导，保证砖缝、瓦片与颜色严丝合缝
+function makeNormalRoughMaps(srcTex, repeat, opt) {
+  const src = srcTex.image, w = src.width, h = src.height;
+  const sctx = src.getContext('2d'), sd = sctx.getImageData(0, 0, w, h).data;
+  const lum = new Float32Array(w * h), blur = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    lum[y * w + x] = (0.2126 * sd[i] + 0.7152 * sd[i + 1] + 0.0722 * sd[i + 2]) / 255;
+  }
+  for (let y = 0; y < h; y++) {
+    const y0 = (y - 1 + h) % h, y1 = (y + 1) % h;
+    for (let x = 0; x < w; x++) {
+      const x0 = (x - 1 + w) % w, x1 = (x + 1) % w;
+      blur[y * w + x] = (lum[y0 * w + x0] + lum[y0 * w + x] + lum[y0 * w + x1] + lum[y * w + x0] + lum[y * w + x] + lum[y * w + x1] + lum[y1 * w + x0] + lum[y1 * w + x] + lum[y1 * w + x1]) / 9;
+    }
+  }
+  // 法线：对高度场做中心差分（canvas 行向下、UV v 向上，绿色通道取 +dy 对应 OpenGL 法线约定）
+  const nCan = document.createElement('canvas'); nCan.width = w; nCan.height = h;
+  const nctx = nCan.getContext('2d'), nImg = nctx.createImageData(w, h), nd = nImg.data;
+  const S = opt.strength || 2.2;
+  for (let y = 0; y < h; y++) {
+    const y0 = (y - 1 + h) % h, y1 = (y + 1) % h;
+    for (let x = 0; x < w; x++) {
+      const x0 = (x - 1 + w) % w, x1 = (x + 1) % w;
+      const dx = (blur[y * w + x1] - blur[y * w + x0]) * S;
+      const dy = (blur[y1 * w + x] - blur[y0 * w + x]) * S;
+      let nx = -dx, ny = dy, nz = 1.0; const il = 1 / Math.hypot(nx, ny, nz); nx *= il; ny *= il; nz *= il;
+      const i = (y * w + x) * 4;
+      nd[i] = (nx * 0.5 + 0.5) * 255; nd[i + 1] = (ny * 0.5 + 0.5) * 255; nd[i + 2] = (nz * 0.5 + 0.5) * 255; nd[i + 3] = 255;
+    }
+  }
+  nctx.putImageData(nImg, 0, 0);
+  const normal = new THREE.CanvasTexture(nCan);
+  normal.colorSpace = THREE.NoColorSpace; normal.wrapS = normal.wrapT = THREE.RepeatWrapping;
+  normal.repeat.set(repeat[0], repeat[1]); normal.anisotropy = 8;
+
+  // 粗糙度：石材在斑点/裂纹处略湿、略亮；屋瓦釉面在瓦腹处光滑反光、瓦缝处粗糙吸光
+  const rCan = document.createElement('canvas'); rCan.width = w; rCan.height = h;
+  const rctx = rCan.getContext('2d'), rImg = rctx.createImageData(w, h), rd = rImg.data;
+  for (let i = 0; i < w * h; i++) {
+    const l = lum[i];
+    const n = Math.sin(i * 12.9898 + 4.1414) * 43758.5453; const rnd = n - Math.floor(n);
+    let v = opt.kind === 'roof'
+      ? 0.52 - (l - 0.5) * 1.15 + (rnd - 0.5) * 0.10
+      : 0.86 - (l - 0.5) * 0.42 + (rnd - 0.5) * 0.16;
+    v = Math.max(opt.kind === 'roof' ? 0.16 : 0.52, Math.min(0.98, v));
+    const b = Math.round(v * 255);
+    rd[i * 4] = b; rd[i * 4 + 1] = b; rd[i * 4 + 2] = b; rd[i * 4 + 3] = 255;
+  }
+  rctx.putImageData(rImg, 0, 0);
+  const rough = new THREE.CanvasTexture(rCan);
+  rough.colorSpace = THREE.NoColorSpace; rough.wrapS = rough.wrapT = THREE.RepeatWrapping;
+  rough.repeat.set(repeat[0], repeat[1]); rough.anisotropy = 8;
+  return { normal, rough };
+}
+const stoneMaps = makeNormalRoughMaps(stoneTex, [2.4, 2.4], { kind: 'stone', strength: 2.1 });
+const roofMaps = makeNormalRoughMaps(roofTex, [2.8, 2.8], { kind: 'roof', strength: 2.9 });
 
 // —— 尖拱长窗（近白色发光贴图，由材质 color 染成暖金 / 冰蓝）
 function makeWindowTexture() {
@@ -840,45 +923,127 @@ const cloudTex = makeCanvasTex(512, 256, (g, w, h) => {
   const mask = g.createRadialGradient(0, 0, 0, 0, 0, w * 0.47); mask.addColorStop(0, 'rgba(0,0,0,1)'); mask.addColorStop(0.62, 'rgba(0,0,0,.6)'); mask.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = mask; g.fillRect(-w, -h * 3, w * 2, h * 6); g.restore();
 });
-const moonTex = makeCanvasTex(256, 256, (g, w) => {
+const moonTex = makeCanvasTex(512, 512, (g, w) => {
   const c = w / 2; g.clearRect(0, 0, w, w);
-  let gr = g.createRadialGradient(c, c, 10, c, c, 128); gr.addColorStop(0, 'rgba(210,225,255,.65)'); gr.addColorStop(0.28, 'rgba(150,180,255,.24)'); gr.addColorStop(1, 'rgba(80,120,255,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, w, w);
-  gr = g.createRadialGradient(c - 10, c - 12, 4, c, c, 52); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.55, '#eef2ff'); gr.addColorStop(1, '#c8d4f2');
-  g.fillStyle = gr; g.beginPath(); g.arc(c, c, 50, 0, TAU); g.fill();
-  const r = mulberry32(5); g.save(); g.beginPath(); g.arc(c, c, 48, 0, TAU); g.clip();
-  for (let i = 0; i < 14; i++) { g.fillStyle = `rgba(140,155,200,${0.08 + r() * 0.1})`; g.beginPath(); g.arc(c + (r() - 0.5) * 78, c + (r() - 0.5) * 78, 3 + r() * 10, 0, TAU); g.fill(); }
+  // 外层极淡的月晕
+  let gr = g.createRadialGradient(c, c, 112, c, c, 252);
+  gr.addColorStop(0, 'rgba(126,158,255,.17)'); gr.addColorStop(0.45, 'rgba(96,128,230,.06)'); gr.addColorStop(1, 'rgba(70,100,220,0)');
+  g.fillStyle = gr; g.beginPath(); g.arc(c, c, 252, 0, TAU); g.fill();
+  // 月盘：左上方受光、右下方进入晨昏线阴影，带月海与环形山
+  const R = 118;
+  g.save(); g.beginPath(); g.arc(c, c, R, 0, TAU); g.clip();
+  gr = g.createRadialGradient(c - 42, c - 46, 10, c - 10, c - 10, R * 1.45);
+  gr.addColorStop(0, '#fbfcff'); gr.addColorStop(0.34, '#e3e9fb'); gr.addColorStop(0.68, '#b9c4e2'); gr.addColorStop(1, '#7e8db4');
+  g.fillStyle = gr; g.fillRect(c - R - 4, c - R - 4, R * 2 + 8, R * 2 + 8);
+  const r = mulberry32(19);
+  const maria = [[-44, -26, 36, 26, 0.3], [-14, 14, 44, 30, 0.26], [34, -36, 26, 20, 0.2], [44, 26, 30, 22, 0.22], [-52, 34, 24, 18, 0.2], [6, -62, 22, 15, 0.18], [-16, 62, 28, 18, 0.22]];
+  for (const [dx, dy, rx, ry, al] of maria) {
+    const mg = g.createRadialGradient(c + dx, c + dy, 2, c + dx, c + dy, Math.max(rx, ry));
+    mg.addColorStop(0, `rgba(86,102,148,${al})`); mg.addColorStop(0.65, `rgba(92,108,152,${al * 0.6})`); mg.addColorStop(1, 'rgba(92,108,152,0)');
+    g.save(); g.translate(c + dx, c + dy); g.rotate(r() * TAU); g.scale(1, ry / rx); g.fillStyle = mg; g.beginPath(); g.arc(0, 0, rx, 0, TAU); g.fill(); g.restore();
+  }
+  for (let i = 0; i < 46; i++) {
+    const a = r() * TAU, rr = Math.sqrt(r()) * R * 0.9, px = c + Math.cos(a) * rr, py = c + Math.sin(a) * rr, cr = 2 + r() * 9;
+    g.fillStyle = `rgba(70,84,126,${0.08 + r() * 0.14})`; g.beginPath(); g.ellipse(px, py, cr, cr * (0.65 + r() * 0.4), r() * 3, 0, TAU); g.fill();
+    g.strokeStyle = `rgba(248,251,255,${0.14 + r() * 0.18})`; g.lineWidth = 1.2; g.beginPath(); g.arc(px - cr * 0.18, py - cr * 0.18, cr * 0.82, Math.PI * 1.02, Math.PI * 1.86); g.stroke();
+  }
+  // 边缘临边昏暗 + 右下方月夜阴影
+  gr = g.createRadialGradient(c - 26, c - 26, R * 0.35, c, c, R * 1.02);
+  gr.addColorStop(0, 'rgba(8,12,36,0)'); gr.addColorStop(0.72, 'rgba(8,12,36,.08)'); gr.addColorStop(1, 'rgba(4,7,24,.72)');
+  g.fillStyle = gr; g.fillRect(c - R - 4, c - R - 4, R * 2 + 8, R * 2 + 8);
   g.restore();
+  g.strokeStyle = 'rgba(230,240,255,.32)'; g.lineWidth = 2.2; g.beginPath(); g.arc(c, c, R - 1.2, Math.PI * 0.86, Math.PI * 1.72); g.stroke();
 });
 const softDotTex = makeCanvasTex(64, 64, (g, w) => {
   const c = w / 2, gr = g.createRadialGradient(c, c, 0, c, c, c); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,.85)'); gr.addColorStop(0.55, 'rgba(255,255,255,.25)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
   g.clearRect(0, 0, w, w); g.fillStyle = gr; g.fillRect(0, 0, w, w);
 });
 
+// —— 叶片簇 / 针叶枝贴图（透明底 alphaTest 插片，让树冠边缘不再是光滑的塑料团块）
+function makeLeafClusterTex(seed, kind) {
+  return makeCanvasTex(256, 256, (g, w, h) => {
+    const r = mulberry32(seed), c = w / 2; g.clearRect(0, 0, w, h);
+    if (kind === 'needle') {
+      // 针叶枝：从中心向外放射的 5 条主枝，每条主枝两侧密排短针
+      const twigs = 7;
+      for (let b = 0; b < twigs; b++) {
+        const baseA = (b / twigs) * TAU + (r() - 0.5) * 0.45, len = 78 + r() * 38;
+        const bend = (r() - 0.5) * 0.35;
+        const ex = c + Math.cos(baseA) * len, ey = c + Math.sin(baseA) * len;
+        g.strokeStyle = `hsla(105, 12%, ${44 + r() * 16}%, .96)`; g.lineWidth = 3.6; g.lineCap = 'round';
+        g.beginPath(); g.moveTo(c, c); g.quadraticCurveTo(c + Math.cos(baseA + bend) * len * 0.55, c + Math.sin(baseA + bend) * len * 0.55, ex, ey); g.stroke();
+        const steps = 46;
+        for (let k = 3; k < steps; k++) {
+          const t = k / steps, tt = t * t;
+          const px = lerp(c, ex, t) + (r() - 0.5) * 4, py = lerp(c, ey, t) + (r() - 0.5) * 4;
+          for (const sgn of [-1, 1]) {
+            const na = baseA + sgn * (0.52 + r() * 0.42), nl = (10 + r() * 10) * (1 - 0.35 * tt);
+            g.strokeStyle = `hsla(${100 + r() * 18}, ${14 + r() * 10}%, ${52 + r() * 42}%, ${0.9 - 0.2 * tt})`;
+            g.lineWidth = 2.1 + r() * 1.3; g.beginPath(); g.moveTo(px, py);
+            g.lineTo(px + Math.cos(na) * nl, py + Math.sin(na) * nl); g.stroke();
+          }
+        }
+      }
+      return;
+    }
+    // 阔叶簇：150 片带叶脉的尖叶，从中心密集向外逐渐稀疏（透明度由 canvas alpha 直接决定 alphaTest 轮廓）
+    for (let i = 0; i < 165; i++) {
+      const a = r() * TAU, rr = Math.pow(r(), 0.62) * 108;
+      const x = c + Math.cos(a) * rr, y = c + Math.sin(a) * rr * 0.94;
+      const len = 15 + r() * 19, wid = 6.5 + r() * 8.5;
+      const rot = a + (r() - 0.5) * 1.5, lum = 46 + r() * 49, sat = 9 + r() * 11;
+      g.save(); g.translate(x, y); g.rotate(rot);
+      g.fillStyle = `hsla(${96 + r() * 18}, ${sat}%, ${lum}%, ${0.82 + r() * 0.18})`;
+      g.beginPath(); g.moveTo(-len * 0.5, 0); g.quadraticCurveTo(-len * 0.08, -wid * 0.58, len * 0.5, 0); g.quadraticCurveTo(-len * 0.08, wid * 0.58, -len * 0.5, 0); g.fill();
+      g.strokeStyle = `hsla(100, 14%, ${Math.max(20, lum - 28)}%, .38)`; g.lineWidth = 1.15; g.beginPath(); g.moveTo(-len * 0.42, 0); g.lineTo(len * 0.42, 0); g.stroke();
+      g.restore();
+    }
+    // 少量亮叶尖高光，增加层次
+    for (let i = 0; i < 26; i++) {
+      const a = r() * TAU, rr = Math.pow(r(), 0.7) * 96, x = c + Math.cos(a) * rr, y = c + Math.sin(a) * rr;
+      g.fillStyle = `hsla(105, 12%, ${74 + r() * 22}%, .55)`; g.beginPath(); g.ellipse(x, y, 6 + r() * 8, 2.5 + r() * 3, r() * 3, 0, TAU); g.fill();
+    }
+  }, { srgb: true });
+}
+const leafCardTex = makeLeafClusterTex(41, 'broad');
+const needleCardTex = makeLeafClusterTex(73, 'needle');
+
 /* =========================================================================
    3. 材质
    ========================================================================= */
 const std = o => new THREE.MeshStandardMaterial(o);
 const hdr = (r, g, b) => new THREE.Color(r, g, b);
+const NS_STONE = new THREE.Vector2(0.72, 0.72), NS_ROOF = new THREE.Vector2(0.95, 0.95);
+const stoneMat = (color, extra = {}) => std({
+  map: stoneTex, normalMap: stoneMaps.normal, normalScale: NS_STONE,
+  roughnessMap: stoneMaps.rough, roughness: 1.0, metalness: 0.02, color, ...extra
+});
+const roofMat = (color, emissive, extra = {}) => std({
+  map: roofTex, normalMap: roofMaps.normal, normalScale: NS_ROOF,
+  roughnessMap: roofMaps.rough, roughness: 1.0, metalness: 0.22,
+  emissive, emissiveIntensity: 0.16, color, ...extra
+});
 const MATS = {
-  stonePink:  std({ map: stoneTex, color: 0xe4c4bc, roughness: 0.83, metalness: 0.02 }),
-  stoneCream: std({ map: stoneTex, color: 0xf1e1d0, roughness: 0.82, metalness: 0.02 }),
-  stoneIvory: std({ map: stoneTex, color: 0xe9e4da, roughness: 0.8, metalness: 0.02 }),
-  stoneTrim:  std({ map: stoneTex, color: 0xd6c7b8, roughness: 0.76, metalness: 0.04 }),
-  stoneGrey:  std({ map: stoneTex, color: 0x807b8c, roughness: 0.9, metalness: 0.02 }),
-  roofBlue:   std({ map: roofTex, color: 0x2550d4, roughness: 0.36, metalness: 0.26, emissive: 0x071a52, emissiveIntensity: 0.45 }),
-  roofViolet: std({ map: roofTex, color: 0x5638d2, roughness: 0.36, metalness: 0.26, emissive: 0x150b4e, emissiveIntensity: 0.42 }),
-  roofTeal:   std({ map: roofTex, color: 0x1797b5, roughness: 0.36, metalness: 0.26, emissive: 0x052a34, emissiveIntensity: 0.42 }),
-  roofRuby:   std({ map: roofTex, color: 0xbf3f72, roughness: 0.36, metalness: 0.24, emissive: 0x340c1a, emissiveIntensity: 0.42 }),
-  gold:       std({ color: 0xffc86a, metalness: 0.9, roughness: 0.27, emissive: 0x8a4d10, emissiveIntensity: 0.4 }),
-  iron:       std({ color: 0x24222c, metalness: 0.72, roughness: 0.42 }),
-  wood:       std({ color: 0x3b2417, roughness: 0.72, metalness: 0.05 }),
-  woodLight:  std({ color: 0x8a5a34, roughness: 0.7, metalness: 0.04 }),
-  lampGlow:   new THREE.MeshBasicMaterial({ color: hdr(5.2, 2.5, 0.8) }),
-  winWarm:    new THREE.MeshBasicMaterial({ map: winTex, color: hdr(3.3, 1.9, 0.68), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
-  winCool:    new THREE.MeshBasicMaterial({ map: winTex, color: hdr(0.75, 1.35, 3.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
-  winRose:    new THREE.MeshBasicMaterial({ map: roseTex, color: hdr(1.35, 1.35, 1.38), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
-  gateGlow:   new THREE.MeshBasicMaterial({ map: winTex, color: hdr(2.3, 1.15, 0.4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+  // 去掉粉彩塑料感：石材降饱和、偏暖石灰岩；法线贴图让砖缝在侧光下真正凹凸
+  stonePink:  stoneMat(0xd2b8aa),
+  stoneCream: stoneMat(0xe0ccb8),
+  stoneIvory: stoneMat(0xdcd5c8),
+  stoneTrim:  stoneMat(0xc2b5a4, { roughness: 1.0, metalness: 0.04 }),
+  stoneGrey:  stoneMat(0x5e6074, { roughness: 1.0 }),
+  // 屋瓦：釉面粗糙度贴图 + 法线起伏，自发光只留一点点夜色可读性
+  roofBlue:   roofMat(0x1b3b93, 0x030a22),
+  roofViolet: roofMat(0x3a2c90, 0x0a0626),
+  roofTeal:   roofMat(0x0e6b86, 0x02151a),
+  roofRuby:   roofMat(0x8e2c55, 0x1b060d),
+  gold:       std({ color: 0xd9a653, metalness: 0.86, roughness: 0.34, emissive: 0x3a2208, emissiveIntensity: 0.16 }),
+  iron:       std({ color: 0x1c1c26, metalness: 0.68, roughness: 0.46 }),
+  wood:       std({ color: 0x33200f, roughness: 0.78, metalness: 0.03 }),
+  woodLight:  std({ color: 0x7a5230, roughness: 0.72, metalness: 0.03 }),
+  lampGlow:   new THREE.MeshBasicMaterial({ color: hdr(3.0, 1.55, 0.52) }),
+  winWarm:    new THREE.MeshBasicMaterial({ map: winTex, color: hdr(2.05, 1.18, 0.44), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+  winCool:    new THREE.MeshBasicMaterial({ map: winTex, color: hdr(0.42, 0.78, 1.85), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+  winRose:    new THREE.MeshBasicMaterial({ map: roseTex, color: hdr(0.92, 0.92, 0.98), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+  gateGlow:   new THREE.MeshBasicMaterial({ map: winTex, color: hdr(1.05, 0.54, 0.21), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
 };
 
 /* =========================================================================
@@ -909,7 +1074,7 @@ class GeoBatch {
       const mesh = new THREE.Mesh(geo, mats[key]);
       mesh.matrixAutoUpdate = false; mesh.frustumCulled = false;
       mesh.castShadow = castShadow && !key.startsWith('win') && key !== 'lampGlow' && key !== 'gateGlow';
-      mesh.receiveShadow = key.startsWith('stone') || key.startsWith('roof');
+      mesh.receiveShadow = !key.startsWith('win') && key !== 'lampGlow' && key !== 'gateGlow';
       parent.add(mesh);
     }
   }
@@ -1725,7 +1890,7 @@ function buildDockDetails() {
 buildDockDetails();
 
 /* ---------- 5.6 城堡静态网格一次性构建到场景（整体按 WS 放大） ---------- */
-B.build(MATS, CASTLE);
+B.build(MATS, CASTLE, true);
 CASTLE.scale.setScalar(WS);
 
 /* =========================================================================
@@ -1816,7 +1981,7 @@ function buildIsland() {
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0.0 });
-  const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.scale.setScalar(WS); scene.add(mesh);
+  const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.scale.setScalar(WS); mesh.receiveShadow = true; scene.add(mesh);
 }
 buildIsland();
 
@@ -1860,24 +2025,28 @@ const WATER_SHADER = {
       refl.b = texture2D(tDiffuse, duv - ca).b;
       vec3 V = normalize(uCam - vWorld);
       float fres = pow(1.0 - clamp(V.y, 0.0, 1.0), 2.2);
-      vec3 deep = vec3(0.003, 0.006, 0.018);
+      vec3 deep = vec3(0.0018, 0.0045, 0.014);
       // 近处偏深色透底，越远越镜面
-      float k = clamp(0.20 + 0.66 * fres, 0.0, 0.94);
-      vec3 col = mix(deep, refl * vec3(0.80, 0.88, 1.0), k);
+      float k = clamp(0.16 + 0.70 * fres, 0.0, 0.92);
+      vec3 col = mix(deep, refl * vec3(0.82, 0.89, 1.0), k);
       // 月光 / 焰火在水面揉出的柔和高光带（低频、顺滑，避免近景噪点）
       float gN = fbm(w * 0.5 + vec2(t * 0.26, -t * 0.16));
-      float glint = smoothstep(0.60, 0.86, gN) * (0.62 + 0.38 * sin(w.x * 1.3 + w.y * 0.9 + t * 1.7));
-      glint *= 0.28 + 0.72 * fres;
-      col += vec3(0.30, 0.42, 0.88) * glint * 0.32;
+      float glint = smoothstep(0.63, 0.86, gN) * (0.62 + 0.38 * sin(w.x * 1.3 + w.y * 0.9 + t * 1.7));
+      glint *= 0.26 + 0.74 * fres;
+      col += vec3(0.28, 0.40, 0.86) * glint * 0.24;
+      // 细碎波纹闪光：折射/反射的微表面高光（靠近镜头处才可见，远处自然隐去）
+      float micro = fbm(w * 2.4 + vec2(t * 0.42, t * 0.22));
+      float spark = smoothstep(0.74, 0.92, micro) * (1.0 - smoothstep(90.0, 240.0, dist));
+      col += vec3(0.42, 0.52, 0.95) * spark * 0.22;
       // 波动造成的明暗呼吸
       col *= 0.90 + 0.10 * sin(w.x * 0.33 - w.y * 0.27 + t * 1.1);
       // 远距离融入夜雾
-      col = mix(col, vec3(0.018, 0.024, 0.065), smoothstep(220.0, 640.0, dist) * 0.85);
+      col = mix(col, vec3(0.010, 0.014, 0.038), smoothstep(220.0, 640.0, dist) * 0.85);
       gl_FragColor = vec4(col, 1.0);
     }`
 };
 const water = new Reflector(new THREE.CircleGeometry(700, 136), {
-  clipBias: 0.003, textureWidth: 1792, textureHeight: 896, color: 0x8899bb, multisample: 0, shader: WATER_SHADER
+  clipBias: 0.003, textureWidth: isTouchDevice ? 1536 : 2048, textureHeight: isTouchDevice ? 768 : 1024, color: 0x8899bb, multisample: 0, shader: WATER_SHADER
 });
 water.rotation.x = -Math.PI / 2; water.position.y = 0.0; water.matrixAutoUpdate = true; scene.add(water);
 
@@ -1894,13 +2063,13 @@ const skyMat = new THREE.ShaderMaterial({
     void main(){
       vec3 d = normalize(vDir);
       float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
-      vec3 zenith = vec3(0.0025, 0.006, 0.028);
-      vec3 mid = vec3(0.011, 0.019, 0.068);
-      vec3 horizon = vec3(0.050, 0.032, 0.108);
+      vec3 zenith = vec3(0.0018, 0.0045, 0.022);
+      vec3 mid = vec3(0.0075, 0.014, 0.052);
+      vec3 horizon = vec3(0.032, 0.022, 0.076);
       vec3 col = mix(horizon, mid, smoothstep(0.47, 0.63, h));
       col = mix(col, zenith, smoothstep(0.60, 0.96, h));
-      // 地平线的魔法微光
-      col += vec3(0.075, 0.030, 0.075) * exp(-pow((d.y - 0.015) * 7.0, 2.0)) * (0.55 + 0.45 * sin(atan(d.x, d.z) * 4.0 + 0.8));
+      // 地平线的魔法微光（更克制，避免整片天空泛紫）
+      col += vec3(0.045, 0.018, 0.052) * exp(-pow((d.y - 0.015) * 7.0, 2.0)) * (0.55 + 0.45 * sin(atan(d.x, d.z) * 4.0 + 0.8));
       // 银河带
       float band = exp(-pow((d.x * 0.55 + d.y * 0.72 + d.z * 0.42) * 2.6, 2.0));
       // 注意：不能用 atan(d.x, d.z)，否则方位角在 ±π 处会拉出一条贯穿天空的竖向接缝；这里改用三维方向的无缝投影
@@ -1932,16 +2101,16 @@ const skyMat = new THREE.ShaderMaterial({
 const sky = new THREE.Mesh(new THREE.SphereGeometry(1000, 48, 32), skyMat);
 sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
 
-// —— 月亮 + 月晕
-const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: moonTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0.95 }));
-moon.position.set(-430, 468, -640); moon.scale.set(286, 286, 1); scene.add(moon);
-const moonHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: softDotTex, color: 0x6f8dff, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-moonHalo.position.copy(moon.position); moonHalo.scale.set(620, 620, 1); scene.add(moonHalo);
+// —— 月亮 + 月晕（真实感月盘，不再用加法混合叠成扁灰白盘）
+const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: moonTex, transparent: true, depthWrite: false, blending: THREE.NormalBlending, fog: false, opacity: 1.0 }));
+moon.position.set(-430, 468, -640); moon.scale.set(168, 168, 1); scene.add(moon);
+const moonHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: softDotTex, color: 0x6f8dff, transparent: true, opacity: 0.10, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+moonHalo.position.copy(moon.position); moonHalo.scale.set(430, 430, 1); scene.add(moonHalo);
 
-// —— 云层
+// —— 云层（降低亮度与不透明度，避免叠加成紫灰雾）
 const clouds = [];
-for (let i = 0; i < 12; i++) {
-  const mat = new THREE.SpriteMaterial({ map: cloudTex, color: i % 3 === 0 ? 0x3a2f6e : 0x1f2e66, transparent: true, opacity: 0.20 + rndC() * 0.20, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+for (let i = 0; i < 11; i++) {
+  const mat = new THREE.SpriteMaterial({ map: cloudTex, color: i % 3 === 0 ? 0x2a3768 : 0x1a2850, transparent: true, opacity: 0.045 + rndC() * 0.065, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
   const s = new THREE.Sprite(mat);
   const a = rndC() * TAU, rr = 300 + rndC() * 330;
   const baseR = 300 + rndC() * 330, baseY = 85 + rndC() * 150;
@@ -2017,14 +2186,16 @@ const treeStats = { conifer: 0, broad: 0, bush: 0 };
     const baked = []; let total = 0;
     for (const it of parts) {
       const g = it.geo.index ? it.geo.toNonIndexed() : it.geo;
-      g.computeVertexNormals();
+      if (!it.card || !g.attributes.normal) g.computeVertexNormals();   // 叶簇插片保留手工写入的“朝外软法线”
       baked.push([g, it]); total += g.attributes.position.count;
     }
-    const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3);
+    const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3), uv = new Float32Array(total * 2);
     let o = 0; const cc = new THREE.Color();
     for (const [g, it] of baked) {
       const p = g.attributes.position.array, n = g.attributes.normal.array, cnt = g.attributes.position.count;
+      const u = g.attributes.uv ? g.attributes.uv.array : null;
       pos.set(p, o * 3); nor.set(n, o * 3);
+      if (u) uv.set(u, o * 2);
       for (let i = 0; i < cnt; i++) {
         colorFn(cc, p[i * 3], p[i * 3 + 1], p[i * 3 + 2], it);
         col[(o + i) * 3] = cc.r; col[(o + i) * 3 + 1] = cc.g; col[(o + i) * 3 + 2] = cc.b;
@@ -2035,6 +2206,7 @@ const treeStats = { conifer: 0, broad: 0, bush: 0 };
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.computeBoundingSphere();
     return geo;
   }
@@ -2043,13 +2215,30 @@ const treeStats = { conifer: 0, broad: 0, bush: 0 };
     for (const p of parts) { const pos = p.geo.attributes.position; for (let i = 0; i < pos.count; i += stride) out.push([pos.getX(i), pos.getY(i), pos.getZ(i)]); }
     return out;
   }
-  const leafColFn = (lo, hi) => (c, x, y, z, it) => { const t = clamp((y - lo) / (hi - lo), 0, 1); const b = (it.bias ?? 1) * (0.54 + 0.54 * t); c.setRGB(b * 0.92, b, b * 0.9); };
+  const leafColFn = (lo, hi, mul = 1) => (c, x, y, z, it) => { const t = clamp((y - lo) / (hi - lo), 0, 1); const b = (it.bias ?? 1) * mul * (0.54 + 0.54 * t); c.setRGB(b * 0.92, b, b * 0.9); };
   const barkColFn = (c, x, y, z, it) => { const b = 0.66 + 0.32 * clamp(y / 3.0, 0, 1); c.setRGB(b * 0.3, b * 0.215, b * 0.16); };
   const YP = new THREE.Vector3(0, 1, 0), Q = new THREE.Quaternion(), V = new THREE.Vector3();
 
-  // —— 云杉：主干 + 下部枯枝 + 逐层收小的“下垂枝簇环 + 内芯锥”，比四层直锥更像真针叶树
+  // —— 叶簇插片：PlaneGeometry + 透明叶簇贴图，法线统一朝树冠外侧（受光柔和，不会变成纸片硬边）
+  function addFoliageCard(outParts, px, py, pz, dx, dy, dz, size, bias, roll) {
+    const p = new THREE.PlaneGeometry(size, size);
+    const z = new THREE.Vector3(dx, dy, dz).normalize();
+    const x = new THREE.Vector3().crossVectors(YP, z);
+    if (x.lengthSq() < 0.001) x.set(1, 0, 0); x.normalize();
+    const y = new THREE.Vector3().crossVectors(z, x).normalize();
+    Q.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+    p.applyQuaternion(Q);
+    p.rotateZ(roll);
+    p.translate(px, py, pz);
+    const nx = z.x, ny = z.y + 0.32, nz = z.z, il = 1 / Math.hypot(nx, ny, nz);
+    const na = p.attributes.normal;
+    for (let i = 0; i < na.count; i++) na.setXYZ(i, nx * il, ny * il, nz * il);
+    outParts.push({ geo: p, leaf: true, card: true, bias });
+  }
+
+  // —— 云杉：主干 + 下部枯枝 + 逐层收小的“下垂枝簇环 + 内芯锥 + 针叶枝插片”，比四层直锥更像真针叶树
   function makeConifer(seed, tiers, perTier) {
-    const pr = mulberry32(seed), parts = [];
+    const pr = mulberry32(seed), parts = [], tierInfo = [];
     parts.push({ geo: new THREE.CylinderGeometry(0.11, 0.3, 2.9, 8).translate(0, 1.45, 0), trunk: true });
     for (let b = 0; b < 4; b++) {
       const a = b / 4 * TAU + pr() * 0.9;
@@ -2075,13 +2264,24 @@ const treeStats = { conifer: 0, broad: 0, bush: 0 };
       }
       const ch = 1.5 - f * 0.48;
       parts.push({ geo: new THREE.ConeGeometry(rad * 0.58, ch, 8, 1).translate(0, cy + ch * 0.4, 0), leaf: true, bias: 0.62 + f * 0.32 });
+      tierInfo.push({ rad, cy, f, i });
     }
     parts.push({ geo: new THREE.ConeGeometry(0.2, 1.2, 7).translate(0, H + 0.12, 0), leaf: true, bias: 1.1 });
-    return parts;
+    // 针叶枝插片：沿每层枝簇外缘插一圈半透明针叶枝，打碎圆锥轮廓、增加逆光下的细碎边缘
+    for (const ti of tierInfo) {
+      const nc = ti.f < 0.58 ? 6 : 4;
+      for (let k = 0; k < nc; k++) {
+        const a = (k + pr() * 0.7) / nc * TAU, rr = ti.rad * (0.86 + pr() * 0.22);
+        const dx = Math.sin(a), dz = Math.cos(a);
+        const sz = (1.05 + pr() * 0.5) * (0.84 + 0.32 * (1 - ti.f));
+        addFoliageCard(parts, dx * rr, ti.cy + 0.10 + (pr() - 0.5) * 0.34, dz * rr, dx, 0.24 + pr() * 0.22, dz, sz, 0.68 + ti.f * 0.28 + pr() * 0.16, (pr() - 0.5) * 1.3);
+      }
+    }
+    return { parts, tierInfo };
   }
-  // —— 阔叶树：主干 + 四根斜枝 + 若干顶点扰动的二十面体叶团（凹凸不平的有机树冠）
+  // —— 阔叶树：主干 + 四根斜枝 + 若干顶点扰动的二十面体叶团 + 叶簇插片（凹凸不平且边缘带叶片细节的有机树冠）
   function makeBroad(seed) {
-    const pr = mulberry32(seed), parts = [], blobs = [];
+    const pr = mulberry32(seed), parts = [], blobs = [], centers = [];
     parts.push({ geo: new THREE.CylinderGeometry(0.16, 0.36, 3.0, 8).translate(0.02, 1.5, 0), trunk: true });
     for (let b = 0; b < 4; b++) {
       const a = b / 4 * TAU + pr() * 0.8;
@@ -2105,8 +2305,21 @@ const treeStats = { conifer: 0, broad: 0, bush: 0 };
       }
       g.computeVertexNormals();
       blobs.push({ geo: g, leaf: true, bias: 0.82 + 0.26 * clamp((by - 3.1) / 2.0, 0, 1) });
+      centers.push([bx, by, bz, r0]);
     }
-    return { parts, blobs };
+    // 叶簇插片：在叶团外壳随机挑 92 个点，沿球面法向立起叶片簇，形成参差不齐的真实树冠边缘
+    const cards = [];
+    for (let k = 0; k < 92; k++) {
+      const cc = centers[Math.floor(pr() * centers.length)];
+      const th = pr() * TAU, yy = pr() * 1.85 - 0.78, sr = Math.sqrt(Math.max(0, 1 - yy * yy));
+      const ux = Math.cos(th) * sr, uy = yy, uz = Math.sin(th) * sr;
+      const rr = cc[3] * (0.80 + pr() * 0.30);
+      const px = cc[0] + ux * rr, py = cc[1] + uy * rr * 0.88, pz = cc[2] + uz * rr;
+      const sz = (1.12 + pr() * 0.66) * (0.88 + 0.22 * cc[3]);
+      const bias = 0.80 + pr() * 0.30 + 0.14 * clamp((py - 3.1) / 2.0, 0, 1);
+      addFoliageCard(cards, px, py, pz, ux + (pr() - 0.5) * 0.35, uy + 0.2, uz + (pr() - 0.5) * 0.35, sz, bias, (pr() - 0.5) * 1.4);
+    }
+    return { parts, blobs, cards };
   }
   // —— 灌木：几团压扁的叶簇
   function makeBush(seed) {
@@ -2126,22 +2339,26 @@ const treeStats = { conifer: 0, broad: 0, bush: 0 };
     return blobs;
   }
   function makeConiferProto(seed, tiers, perTier) {
-    const parts = makeConifer(seed, tiers, perTier), leafParts = parts.filter(p => p.leaf), trunkParts = parts.filter(p => p.trunk);
-    return { leaf: bakeColored(leafParts, leafColFn(0.8, 5.2)), trunk: bakeColored(trunkParts, barkColFn), samples: collectSamples(leafParts, 17) };
+    const { parts } = makeConifer(seed, tiers, perTier);
+    const leafParts = parts.filter(p => p.leaf && !p.card), cardParts = parts.filter(p => p.card), trunkParts = parts.filter(p => p.trunk);
+    return { leaf: bakeColored(leafParts, leafColFn(0.8, 5.2)), cards: bakeColored(cardParts, leafColFn(0.8, 5.2, 1.16)), trunk: bakeColored(trunkParts, barkColFn), samples: collectSamples(leafParts, 17) };
   }
   function makeBroadProto(seed) {
-    const { parts, blobs } = makeBroad(seed);
-    return { leaf: bakeColored(blobs, leafColFn(1.9, 5.3)), trunk: bakeColored(parts, barkColFn), samples: collectSamples(blobs, 23) };
+    const { parts, blobs, cards } = makeBroad(seed);
+    return { leaf: bakeColored(blobs, leafColFn(1.9, 5.3)), cards: bakeColored(cards, leafColFn(1.9, 5.3, 1.10)), trunk: bakeColored(parts, barkColFn), samples: collectSamples(blobs, 23) };
   }
   const coniferProtos = [makeConiferProto(101, 9, 7), makeConiferProto(207, 8, 6)];
   const broadProtos = [makeBroadProto(311), makeBroadProto(419)];
   const bushGeo = bakeColored(makeBush(523), leafColFn(0.0, 1.15));
 
-  const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.88, metalness: 0.0, emissive: 0x03100b, emissiveIntensity: 0.9 });
+  // 叶片自发光从 0.9 压到 0.2：去掉塑料夜光绿；带透明叶簇贴图的插片负责真实边缘与碎光
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.86, metalness: 0.0, emissive: 0x03100b, emissiveIntensity: 0.20 });
+  const cardBroadMat = new THREE.MeshStandardMaterial({ map: leafCardTex, color: 0xffffff, vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.83, metalness: 0.0, emissive: 0x03120b, emissiveIntensity: 0.30 });
+  const cardNeedleMat = new THREE.MeshStandardMaterial({ map: needleCardTex, color: 0xffffff, vertexColors: true, alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.88, metalness: 0.0, emissive: 0x02100a, emissiveIntensity: 0.28 });
   const barkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.95, metalness: 0.0 });
   const dummy = new THREE.Object3D(), tmpC = new THREE.Color();
-  function addInstanced(geo, mat, list, colorFn, withTilt) {
-    if (!list.length) return;
+  function addInstanced(geo, mat, list, colorFn, withTilt, shadow = true) {
+    if (!list.length || !geo) return;
     const mesh = new THREE.InstancedMesh(geo, mat, list.length);
     list.forEach((t, i) => {
       dummy.position.set(t.x * WS, t.y * WS, t.z * WS);
@@ -2151,6 +2368,7 @@ const treeStats = { conifer: 0, broad: 0, bush: 0 };
       if (colorFn) { colorFn(tmpC, t, i); mesh.setColorAt(i, tmpC); }
     });
     mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.castShadow = shadow; mesh.receiveShadow = shadow;    // 叶簇插片不投影（alphaTest 材质需要专用深度材质，否则影子会是一块方片）
     mesh.frustumCulled = false; scene.add(mesh);
   }
   const hexPal = arr => arr.map(h => new THREE.Color(h));
@@ -2158,22 +2376,24 @@ const treeStats = { conifer: 0, broad: 0, bush: 0 };
   const BROAD_PAL = hexPal(['#2f6c42', '#3e7a48', '#2a5e3d', '#4c7f40', '#306651', '#386f3b']);
   const BLOSSOM_PAL = hexPal(['#d97aa1', '#e693b1', '#c96b93', '#e8a0b8']);
   const BUSH_PAL = hexPal(['#245740', '#2d6246', '#1f4e3b', '#2b5d54', '#3f6d4a', '#6d5287']);
-  function instantiate(list, protos, pal, blossomPal) {
+  function instantiate(list, protos, pal, blossomPal, cardMat) {
     const byVar = {};
     for (const t of list) { const v = t.variant || 0; (byVar[v] = byVar[v] || []).push(t); }
     for (const v in byVar) {
       const sub = byVar[v], proto = protos[v];
-      addInstanced(proto.leaf, leafMat, sub, (c, t) => {
+      const cfn = (c, t) => {
         const bl = t.blossom && blossomPal;
         const src = bl ? blossomPal[Math.min(blossomPal.length - 1, Math.floor(t.tint * blossomPal.length))] : pal[Math.min(pal.length - 1, Math.floor(t.tint * pal.length))];
         c.copy(src).multiplyScalar(bl ? 0.92 + t.tint * 0.26 : 0.8 + t.tint * 0.4);
-      }, true);
-      addInstanced(proto.trunk, barkMat, sub, null, true);
+      };
+      addInstanced(proto.leaf, leafMat, sub, cfn, true, true);
+      if (proto.cards) addInstanced(proto.cards, cardMat, sub, cfn, true, false);
+      addInstanced(proto.trunk, barkMat, sub, null, true, true);
     }
   }
-  instantiate(conifers, coniferProtos, CON_PAL, null);
-  instantiate(broads, broadProtos, BROAD_PAL, BLOSSOM_PAL);
-  addInstanced(bushGeo, leafMat, bushes, (c, t) => { c.copy(BUSH_PAL[Math.min(BUSH_PAL.length - 1, Math.floor(t.tint * BUSH_PAL.length))]).multiplyScalar(0.86 + t.tint * 0.34); }, false);
+  instantiate(conifers, coniferProtos, CON_PAL, null, cardNeedleMat);
+  instantiate(broads, broadProtos, BROAD_PAL, BLOSSOM_PAL, cardBroadMat);
+  addInstanced(bushGeo, leafMat, bushes, (c, t) => { c.copy(BUSH_PAL[Math.min(BUSH_PAL.length - 1, Math.floor(t.tint * BUSH_PAL.length))]).multiplyScalar(0.86 + t.tint * 0.34); }, false, true);
 
   // 树梢彩灯落点：取树冠顶点样本，随实例的朝向 / 缩放 / 位置变换
   function registerLights(list, protos) {
@@ -2263,24 +2483,37 @@ const fairyMat = new THREE.ShaderMaterial({
 /* =========================================================================
    8. 灯光
    ========================================================================= */
-scene.add(new THREE.HemisphereLight(0x3a55b4, 0x0a0a18, 0.62));
-scene.add(new THREE.AmbientLight(0x1b2752, 0.42));
-const moonLight = new THREE.DirectionalLight(0xa9bcff, 0.95); moonLight.position.set(-230, 280, -300); scene.add(moonLight);
-// 打在城堡上的彩色舞台光
+// 夜空底光压低，让月光与暖色舞台光形成真实的冷暖对比与明暗层次
+scene.add(new THREE.HemisphereLight(0x3350a4, 0x06070f, 0.46));
+scene.add(new THREE.AmbientLight(0x131c3a, 0.22));
+const moonLight = new THREE.DirectionalLight(0xb4c7ff, 1.55);
+moonLight.position.set(-230, 280, -300);
+moonLight.target.position.set(0, 38 * WS, 0);
+scene.add(moonLight, moonLight.target);
+moonLight.castShadow = true;
+const SHADOW_SIZE = isTouchDevice ? 1024 : 2048;
+moonLight.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
+moonLight.shadow.camera.left = -130; moonLight.shadow.camera.right = 130;
+moonLight.shadow.camera.top = 155; moonLight.shadow.camera.bottom = -110;
+moonLight.shadow.camera.near = 60; moonLight.shadow.camera.far = 780;
+moonLight.shadow.bias = -0.00035;
+moonLight.shadow.normalBias = 0.055;
+moonLight.shadow.radius = 2.4;
+// 打在城堡上的舞台光：暖金主光 + 冷蓝轮廓 + 两翼青/琥珀辅光（强度与饱和度收敛，避免粉紫过曝）
 const spots = [
-  { pos: [-36, 1.8, 34], tgt: [0, 32, 0], color: 0xff82c4, intensity: 2850, angle: 0.56 },
-  { pos: [36, 1.8, 28], tgt: [0, 34, 0], color: 0x7b6bff, intensity: 3100, angle: 0.54 },
-  { pos: [-28, 3, -26], tgt: [0, 32, -4], color: 0x36d6ff, intensity: 2700, angle: 0.58 },
-  { pos: [26, 3, -30], tgt: [0, 36, -4], color: 0xffb45e, intensity: 2700, angle: 0.55 },
-  { pos: [0, 2.5, 52], tgt: [0, 36, 0], color: 0xffcf9c, intensity: 900, angle: 0.38 },
+  { pos: [-36, 1.8, 34], tgt: [0, 31, 0], color: 0xffb58f, intensity: 1200, angle: 0.52 },
+  { pos: [36, 1.8, 28], tgt: [0, 33, 0], color: 0x8794ff, intensity: 1280, angle: 0.52 },
+  { pos: [-28, 3, -26], tgt: [0, 32, -4], color: 0x3ec6dd, intensity: 900, angle: 0.56 },
+  { pos: [26, 3, -30], tgt: [0, 35, -4], color: 0xffb45e, intensity: 980, angle: 0.54 },
+  { pos: [0, 2.5, 52], tgt: [0, 35, 0], color: 0xffd2a4, intensity: 620, angle: 0.38 },
 ];
 for (const s of spots) {
-  const l = new THREE.SpotLight(s.color, s.intensity * 1.5, 220 * WS, s.angle, 0.8, 1.65);
+  const l = new THREE.SpotLight(s.color, s.intensity, 220 * WS, s.angle, 0.85, 1.65);
   l.position.set(s.pos[0] * WS, s.pos[1] * WS, s.pos[2] * WS); l.target.position.set(s.tgt[0] * WS, s.tgt[1] * WS, s.tgt[2] * WS); scene.add(l, l.target);
 }
 // 桥头 / 城门的小暖光
 for (const [x, y, z, inten] of [[0, 8.5, 23.5, 100], [-2.6, 7, 34, 52], [2.6, 7, 34, 52], [0, 6.5, 54, 80], [27.4, 10, 9.5, 62], [-27.4, 10, 9.5, 62]]) {
-  const pl = new THREE.PointLight(0xffab5e, inten * 1.6, 42 * WS, 1.8); pl.position.set(x * WS, y * WS, z * WS); scene.add(pl);
+  const pl = new THREE.PointLight(0xffab5e, inten * 1.15, 46 * WS, 1.8); pl.position.set(x * WS, y * WS, z * WS); scene.add(pl);
 }
 
 /* =========================================================================
@@ -2388,12 +2621,16 @@ const sparkMat = new THREE.ShaderMaterial({
       float grow = smoothstep(0.0, 0.05, live);
       float shrink = 1.0 - 0.56 * live * live;
       float size = aSize * (1.0 - aGhost * 0.34);
-      float nearFade = smoothstep(1.8, 9.0, -mv.z);    // 贴脸火星只是压低亮度、限制点径，仍然清晰可见，不会一瞬间“消失”
-      gl_PointSize = clamp(size * grow * shrink * uPixelRatio * (560.0 / max(1.0, -mv.z)), 0.0, 20.0 * uPixelRatio);
+      float dz = -mv.z;
+      float nearFade = smoothstep(2.2, 14.0, dz);       // 贴脸/穿云时快速收掉亮度，避免整屏糊成彩色雾
+      float closeT = smoothstep(1.8, 13.0, dz);
+      gl_PointSize = clamp(size * grow * shrink * uPixelRatio * (560.0 / max(1.0, dz)) * mix(0.42, 1.0, closeT), 0.0, 20.0 * uPixelRatio);
       float fade = pow(1.0 - live, 1.0) * smoothstep(0.0, 0.028, live);
       float tw = 1.0 + aTwinkle * sin(uTime * 44.0 + aSeed * 61.0) * 0.62 * smoothstep(0.06, 0.55, live);
-      vAlpha = fade * (1.0 - aGhost * 0.72) * max(tw, 0.0) * (0.16 + 0.84 * nearFade);
-      vColor = aColor * (1.0 + (1.0 - live) * 2.2);
+      // 中近距离整团烟花按距离收一点总亮度：单颗火星仍清晰，但成百上千个叠加时不会把镜头前糊成一片光雾
+      float groupFade = mix(0.24, 1.0, smoothstep(16.0, 85.0, dz));
+      vAlpha = fade * (1.0 - aGhost * 0.72) * max(tw, 0.0) * (0.03 + 0.97 * nearFade) * groupFade;
+      vColor = aColor * (1.0 + (1.0 - live) * 2.0);
     }`,
   fragmentShader: `
     varying vec3 vColor; varying float vAlpha;
@@ -2424,8 +2661,9 @@ const smokeMat = new THREE.ShaderMaterial({
       vec4 mv = modelViewMatrix * vec4(p, 1.0);
       gl_Position = projectionMatrix * mv;
       float grow = 0.32 + 2.5 * pow(prog, 0.55);
-      gl_PointSize = clamp(aSize * grow * uPixelRatio * (560.0 / max(1.0, -mv.z)), 0.0, 250.0 * uPixelRatio);
-      vAlpha = smoothstep(0.0, 0.08, prog) * pow(1.0 - prog, 1.7);
+      float dzS = -mv.z;
+      gl_PointSize = clamp(aSize * grow * uPixelRatio * (560.0 / max(1.0, dzS)) * mix(0.36, 1.0, smoothstep(3.0, 22.0, dzS)), 0.0, 170.0 * uPixelRatio);
+      vAlpha = smoothstep(0.0, 0.08, prog) * pow(1.0 - prog, 1.7) * (0.10 + 0.90 * smoothstep(4.0, 24.0, dzS));
       vColor = aColor; vSeed = aSeed;
     }`,
   fragmentShader: `
@@ -2436,7 +2674,7 @@ const smokeMat = new THREE.ShaderMaterial({
       vec2 uv = gl_PointCoord - 0.5; float d = length(uv) * 2.0; if (d > 1.0) discard;
       float n = noise(gl_PointCoord * 3.4 + vSeed * 37.0) * 0.62 + noise(gl_PointCoord * 7.5 - vSeed * 21.0) * 0.38;
       float a = smoothstep(1.0, 0.12, d) * (0.4 + 0.6 * n) * vAlpha;
-      gl_FragColor = vec4(vColor * (0.5 + 0.7 * n), a * 0.42);
+      gl_FragColor = vec4(vColor * (0.5 + 0.7 * n), a * 0.16);
     }`
 });
 
@@ -2699,8 +2937,8 @@ function queueShell(burstAt, opts = {}) {
   }
 
   // —— 爆点闪光粒子（短促的白色核心，交给 Bloom 晕开）
-  const flashCol = P.A.clone().multiplyScalar(1.15).add(hdr(0.95, 0.9, 0.8));
-  sg.spark(center, 0, 0, 0, flashCol, burstAt, 0.22, 11, 0, 0, {});
+  const flashCol = P.A.clone().multiplyScalar(0.9).add(hdr(0.68, 0.62, 0.52));
+  sg.spark(center, 0, 0, 0, flashCol, burstAt, 0.20, 8.5, 0, 0, {});
   power = 1;
 
   // —— 花型生成
@@ -2799,7 +3037,7 @@ function queueShell(burstAt, opts = {}) {
 
   // —— 烟雾：爆点周围一团缓慢扩散的薄烟
   const smokeCol = (c) => SMOKE_BASE.clone().add(P.A.clone().multiplyScalar(0.055)).multiplyScalar(c);
-  const puffs = hero ? 18 : 11;
+  const puffs = hero ? 14 : 8;
   for (let i = 0; i < puffs; i++) {
     randUnit(_v1);
     const rad = fr(2, 13) * (hero ? 1.3 : 1), sp = fr(1.2, 4.2);
@@ -2830,7 +3068,7 @@ function fireFlash(shell) {
   const f = flashLights[flashCursor++ % flashLights.length];
   f.light.position.copy(shell.center);
   f.light.color.copy(shell.A).lerp(new THREE.Color(1, 1, 1), 0.15);
-  f.t0 = shell.burstT; f.base = 2500 * (0.9 + shell.power * 0.2); f.seed = shell.id * 1.7;
+  f.t0 = shell.burstT; f.base = 2000 * (0.9 + shell.power * 0.2); f.seed = shell.id * 1.7;
 }
 function updateFlashes(now) {
   for (const f of flashLights) {
@@ -2839,7 +3077,7 @@ function updateFlashes(now) {
       const env = Math.exp(-age * 3.6) * (0.84 + 0.16 * Math.sin(age * 46 + f.seed));
       // 爆点贴脸时按距离收力，避免穿云瞬间整屏过曝
       const dCam = camera.position.distanceTo(f.light.position);
-      const near = clamp((dCam - 8) / 52, 0.12, 1);
+      const near = clamp((dCam - 14) / 70, 0.05, 1);
       f.light.intensity = f.base * Math.max(0, env) * near;
     } else f.light.intensity = 0;
   }
@@ -3097,8 +3335,8 @@ function makeTextMaterial(t0, gap) {
       float breathe = 1.0 + 0.18 * sin(uTime * 2.2 + position.x * 0.035);
       float settle = 0.55 + 0.45 * smoothstep(0.0, 0.75, t);  // 炸开瞬间更亮更大，随后收成清晰字形
       gl_PointSize = clamp(aSize * settle * ign * uPixelRatio * (700.0 / max(1.0, -mv.z)), 0.0, 15.0 * uPixelRatio);
-      vAlpha = ign * outFade * tw * (0.78 + 0.22 * settle);
-      vColor = aColor * breathe * (1.0 + 0.75 * (1.0 - smoothstep(0.0, 0.5, t)));
+      vAlpha = ign * outFade * tw * (0.90 + 0.10 * settle);
+      vColor = aColor * 1.38 * breathe * (1.0 + 0.75 * (1.0 - smoothstep(0.0, 0.5, t)));
     }`,
     fragmentShader: `
     varying vec3 vColor; varying float vAlpha;
@@ -3295,8 +3533,11 @@ const composer = new EffectComposer(renderer);
 composer.setPixelRatio(DPR);
 composer.setSize(VIEW_W, VIEW_H);
 composer.addPass(new RenderPass(scene, camera));
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(VIEW_W, VIEW_H), 0.56, 0.6, 0.92);
+// Bloom 收敛：阈值提高、强度降低、半径收紧，只让真正的 HDR 火花/窗灯起晕，天空与城堡不过曝
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(VIEW_W, VIEW_H), 0.33, 0.46, 1.10);
 composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+// 调色放在 OutputPass 之后的显示空间：S 曲线对比、冷暗部/暖高光分离、轻微提饱和、暗角与细颗粒
 const GradeShader = {
   uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uSpeed: { value: 0 }, uAspect: { value: VIEW_W / VIEW_H } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
@@ -3305,20 +3546,27 @@ const GradeShader = {
     float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     void main(){
       vec2 uv = vUv; vec2 c = uv - 0.5; float r2 = dot(c, c);
-      // 不做桶形畸变 / 径向色散 / 径向拖影：屏幕空间的后处理会把月亮的圆盘拉成椭圆、拖出重影，
-      // 也会让高速飞行时掠过画面边缘的城堡轮廓发虚变形。这里保持画面几何原样，只保留暗角与胶片颗粒。
+      // 保持画面几何原样：不做桶形畸变 / 径向色散 / 拖影（会把月亮拉成椭圆、把 castle 边缘拉虚）
       vec3 col = texture2D(tDiffuse, uv).rgb;
-      // 暗角
-      float vig = smoothstep(0.92, 0.22, sqrt(r2));
-      col *= mix(0.52, 1.0, vig);
-      // 胶片颗粒
+      // 电影感 S 曲线（轻柔，不压死夜空细节）
+      vec3 s = col * col * (3.0 - 2.0 * col);
+      col = mix(col, s, 0.20);
+      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      // 冷暗部 + 暖高光分离色调
+      col += vec3(-0.008, 0.004, 0.026) * (1.0 - smoothstep(0.02, 0.42, l));
+      col *= mix(vec3(1.0, 0.984, 0.95), vec3(1.0), smoothstep(0.45, 0.95, l));
+      // 略提饱和，让烟花颜色更饱满
+      col = mix(vec3(l), col, 1.10);
+      // 暗角（柔和，不吞掉四角烟花）
+      float vig = smoothstep(0.98, 0.26, sqrt(r2));
+      col *= mix(0.66, 1.0, vig);
+      // 胶片颗粒（只在中间调明显一点，避免把夜空噪成灰色）
       float gr = hash(uv * vec2(1920.0, 1080.0) + fract(uTime) * 131.7) - 0.5;
-      col += gr * 0.022;
-      gl_FragColor = vec4(col, 1.0);
+      col += gr * (0.010 + 0.012 * smoothstep(0.05, 0.5, l));
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }`
 };
 const gradePass = new ShaderPass(GradeShader); composer.addPass(gradePass);
-composer.addPass(new OutputPass());
 
 /* =========================================================================
    14. 视角控制 & 交互
