@@ -688,6 +688,8 @@ async function fwFetchConfig() {
 const CFG = await fwFetchConfig();
 const FWC = CFG.fireworks;                     // 烟花相关配置（简写）
 const LOOK = CFG.look;                         // 全局画面/氛围参数（曝光/对比/饱和/泛光/硝烟/远雾，倍率）
+// 基准校准：硝烟 120%、泛光阈值 90% ≈ 上一版默认强度；默认 100% = 指定的新基准（硝烟更淡、去白更强）
+const LOOK_SMOKE_CAL = 1.2, LOOK_THRESHOLD_CAL = 0.9;
 const rndC = mulberry32(20261231);           // 静态建模随机
 const rndF = mulberry32((FWC.seed | 0) || 90417);   // 烟花随机（可在管理台改种子）
 const rv = (a, b) => a + rndC() * (b - a);
@@ -4919,7 +4921,7 @@ const sparkMat = new THREE.ShaderMaterial({
 });
 
 const smokeMat = new THREE.ShaderMaterial({
-  uniforms: { uTime: timeU, uPixelRatio: { value: DPR }, uSmoke: { value: LOOK.smoke } },
+  uniforms: { uTime: timeU, uPixelRatio: { value: DPR }, uSmoke: { value: LOOK.smoke / LOOK_SMOKE_CAL } },
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   vertexShader: `
     uniform float uTime; uniform float uPixelRatio;
@@ -5827,7 +5829,7 @@ composer.setPixelRatio(DPR);
 composer.setSize(VIEW_W, VIEW_H);
 composer.addPass(new RenderPass(scene, camera));
 // Bloom 收敛：阈值提高、强度降低、半径收紧，只让真正的 HDR 火花/窗灯起晕，天空与城堡不过曝
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(VIEW_W, VIEW_H), 0.33 * LOOK.bloom, 0.46, 1.10 * LOOK.bloomThreshold);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(VIEW_W, VIEW_H), 0.33 * LOOK.bloom, 0.46, 1.10 * LOOK.bloomThreshold / LOOK_THRESHOLD_CAL);
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 // 调色放在 OutputPass 之后的显示空间：S 曲线对比、冷暗部/暖高光分离、轻微提饱和、暗角与细颗粒

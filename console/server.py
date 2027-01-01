@@ -24,6 +24,16 @@ MAX_BODY = 300 * 1024
 LOCK = threading.RLock()
 LOGIN_FAILS = {}
 MAX_VERSIONS = 40
+# 画面/氛围全局参数（倍率，1.0 = 默认画面）：key, min, max, default
+LOOK_FIELDS_RNG = (
+    ('exposure', 0.6, 1.6, 1.0),
+    ('contrast', 0.0, 2.0, 1.0),
+    ('saturation', 0.0, 1.6, 1.0),
+    ('bloom', 0.0, 2.0, 1.0),
+    ('bloomThreshold', 0.6, 1.8, 1.0),
+    ('smoke', 0.0, 2.0, 1.0),
+    ('fog', 0.0, 2.0, 1.0),
+)
 
 with open(DEFAULT_PATH, 'r', encoding='utf-8') as _f:
     DEFAULT_CFG = json.load(_f)
@@ -87,7 +97,7 @@ TEXT_LINE_GAP = 0.46
 CUSTOM_MODE_VALUES = ('custom', 'sequence', 'manual', 'free', '逐字', '逐字自调', '自调')
 VALID_MODE_VALUES = ('volley',) + CUSTOM_MODE_VALUES
 
-# 运镜预设与月亮位置（与网页 / 管理台保持一致）；默认 forwardTurn = 前行穿云 · 调头回望
+# 运镜预设与月亮位置（与网页 / 管理台保持一致）；默认 pullback = 原版环绕穿梭 · 倒退拉远
 CAMERA_MODES = ('forwardTurn', 'pullback', 'lowFlyUp', 'spiral', 'dive')
 CAMERA_ALIASES = {'pullBack': 'pullback', 'orbitBack': 'pullback', 'retreat': 'pullback'}
 
@@ -95,7 +105,7 @@ CAMERA_ALIASES = {'pullBack': 'pullback', 'orbitBack': 'pullback', 'retreat': 'p
 def norm_camera_mode(v):
     s = str(v or '').strip()
     s = CAMERA_ALIASES.get(s, s)
-    return s if s in CAMERA_MODES else 'forwardTurn'
+    return s if s in CAMERA_MODES else 'pullback'
 
 
 # 场景模式（与网页 fwSceneMode / 管理台 normSceneMode 一致）；默认 castle = 原版魔幻城堡
@@ -238,15 +248,20 @@ def normalize_config(raw):
     if not isinstance(raw, dict):
         # 默认配置本身也补齐 camera/moon，保证 /api/config 返回结构稳定
         if not isinstance(C.get('camera'), dict):
-            C['camera'] = {'mode': 'forwardTurn'}
+            C['camera'] = {'mode': 'pullback'}
         if not isinstance(C.get('scene'), dict):
             C['scene'] = {'mode': 'castle'}
         if not isinstance(C.get('moon'), dict):
             C['moon'] = {'autoAvoid': True, 'x': -430, 'y': 468}
+        if not isinstance(C.get('look'), dict):
+            C['look'] = {k: dv for k, lo, hi, dv in LOOK_FIELDS_RNG}
+        else:
+            dl = dict(C['look'])
+            C['look'] = {k: rnd(clamp_num(dl.get(k), lo, hi, dv), 3) for k, lo, hi, dv in LOOK_FIELDS_RNG}
         return C
-    # 运镜模式：旧配置没有 camera 字段时默认走新的 forwardTurn；非法值回退默认
+    # 运镜模式：旧配置没有 camera 字段时默认走原版 pullback（环绕穿梭·倒退拉远）；非法值回退默认
     cam = raw.get('camera')
-    C['camera'] = {'mode': norm_camera_mode(cam.get('mode') if isinstance(cam, dict) else 'forwardTurn')}
+    C['camera'] = {'mode': norm_camera_mode(cam.get('mode') if isinstance(cam, dict) else 'pullback')}
     # 场景：旧配置没有 scene 字段时默认 castle（原版魔幻城堡）；非法值回退 castle
     scn = raw.get('scene')
     Dscene = DEFAULT_CFG.get('scene') if isinstance(DEFAULT_CFG.get('scene'), dict) else {'mode': 'castle'}
@@ -260,6 +275,19 @@ def normalize_config(raw):
         M['x'] = rnd(clamp_num(moon.get('x'), -520, 520, M['x']), 1)
         M['y'] = rnd(clamp_num(moon.get('y'), 220, 680, M['y']), 1)
     C['moon'] = M
+    # 画面/氛围全局参数（曝光/对比/饱和/泛光/烟雾/远雾）：缺省全 1.0（= 默认画面），逐项 clamp
+    Dlook = DEFAULT_CFG.get('look') if isinstance(DEFAULT_CFG.get('look'), dict) else {}
+    look = raw.get('look') if isinstance(raw.get('look'), dict) else {}
+    LK = {}
+    for k, lo, hi, dv in LOOK_FIELDS_RNG:
+        base = Dlook.get(k, dv)
+        try:
+            base = float(base)
+        except Exception:
+            base = dv
+        base = clamp_num(base, lo, hi, dv)
+        LK[k] = rnd(clamp_num(look.get(k), lo, hi, base) if k in look else base, 3)
+    C['look'] = LK
     t = raw.get('text')
     if isinstance(t, dict):
         C['text']['enabled'] = as_bool(t.get('enabled'), True)
