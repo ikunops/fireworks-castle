@@ -223,6 +223,9 @@ function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; le
 /* ===== 可配置参数：独立管理台发布的 fireworks-config.json（读不到则用内置默认，保证离线可用） ===== */
 const FW_DEFAULT_CONFIG = {
   "schema": 1,
+  "scene": {
+    "mode": "castle"
+  },
   "camera": {
     "mode": "forwardTurn"
   },
@@ -524,6 +527,15 @@ const TEXT_LIFE_CUSTOM = 8.4;
 const TEXT_LIFE_VOLLEY = 12.0;
 // 运镜预设（与 console/admin.html、console/server.py 保持一致）；默认 forwardTurn：只向前飞，远端压坡调头回望全景
 const CAMERA_MODES = ['forwardTurn', 'pullback', 'lowFlyUp', 'spiral', 'dive'];
+// 场景预设（与 console/admin.html、console/server.py 保持一致）：castle=月夜童话城堡（默认），guiyang=贵阳白宫，alpine=欧陆古堡，manor=法式庄园
+const SCENE_MODES = ['castle', 'guiyang', 'alpine', 'manor'];
+function fwSceneMode(v) {
+  var s = String(v == null ? '' : v).trim().toLowerCase();
+  if (s === 'whitehouse' || s === 'bai' || s === 'bai_gong' || s === '花果园白宫') s = 'guiyang';
+  if (s === 'europe' || s === 'european' || s === 'neuschwanstein' || s === '欧陆古堡') s = 'alpine';
+  if (s === 'french' || s === 'chateau' || s === '庄园' || s === '法式庄园') s = 'manor';
+  return SCENE_MODES.indexOf(s) >= 0 ? s : 'castle';
+}
 function fwCamMode(v) {
   var s = String(v == null ? '' : v).trim();
   if (s === 'pullBack' || s === 'orbitBack' || s === 'retreat') s = 'pullback';
@@ -597,6 +609,8 @@ function fwNormLine(ln, i) {
 function fwNormConfig(raw) {
   var C = fwClone(FW_DEFAULT_CONFIG);
   if (!fwIsObj(raw)) return C;
+  C.scene = fwMergeDeep(FW_DEFAULT_CONFIG.scene, fwIsObj(raw.scene) ? raw.scene : {});
+  C.scene.mode = fwSceneMode(C.scene.mode);
   C.camera = fwMergeDeep(FW_DEFAULT_CONFIG.camera, fwIsObj(raw.camera) ? raw.camera : {});
   C.camera.mode = fwCamMode(C.camera.mode);
   C.moon = fwMergeDeep(FW_DEFAULT_CONFIG.moon, fwIsObj(raw.moon) ? raw.moon : {});
@@ -1083,8 +1097,8 @@ class GeoBatch {
       geo.computeBoundingSphere();
       const mesh = new THREE.Mesh(geo, mats[key]);
       mesh.matrixAutoUpdate = false; mesh.frustumCulled = false;
-      mesh.castShadow = castShadow && !key.startsWith('win') && key !== 'lampGlow' && key !== 'gateGlow';
-      mesh.receiveShadow = !key.startsWith('win') && key !== 'lampGlow' && key !== 'gateGlow';
+      mesh.castShadow = castShadow && !key.startsWith('win') && !key.startsWith('lamp') && !key.startsWith('glow') && key !== 'gateGlow';
+      mesh.receiveShadow = !key.startsWith('win') && !key.startsWith('lamp') && !key.startsWith('glow') && key !== 'gateGlow';
       parent.add(mesh);
     }
   }
@@ -2491,6 +2505,1251 @@ const fairyMat = new THREE.ShaderMaterial({
 }
 
 /* =========================================================================
+   7.9 场景切换：原本的月夜童话城堡归入 ORIGINAL_ENV；水面 / 天空 / 月亮 / 云层共享
+   ========================================================================= */
+const SCENE_MODE = fwSceneMode(CFG.scene && CFG.scene.mode);
+const ORIGINAL_ENV = new THREE.Group(); ORIGINAL_ENV.name = 'scene_castle';
+for (const ch of [...scene.children]) {
+  if (ch === water || ch === sky || ch.isSprite) continue;   // 共享的水面、天空穹顶、月亮与云层不归入城堡私有场景
+  ORIGINAL_ENV.add(ch);
+}
+scene.add(ORIGINAL_ENV);
+if (SCENE_MODE !== 'castle') ORIGINAL_ENV.visible = false;
+
+/* SCENES_BLOCK_BEGIN */
+/* ---------- 7.9.0 场景公用：新增材质 / 古典窗纹理 / 城市夜景纹理 / 几何小件 ---------- */
+// 古典拱窗 / 矩形窗（暖光，加法混合）：白宫与庄园共用，比原哥特尖拱窗更接近欧洲古典宫殿
+function fwClassicWindowTex(arch) {
+  return makeCanvasTex(256, 512, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const m = 24, cx = w / 2, bottom = h - 18, top = arch ? 26 : 32, spring = arch ? 190 : 70;
+    const path = () => {
+      g.beginPath(); g.moveTo(m, bottom); g.lineTo(m, spring);
+      if (arch) { g.quadraticCurveTo(m, top + 62, cx, top); g.quadraticCurveTo(w - m, top + 62, w - m, spring); }
+      else { g.lineTo(w - m, top + 18); g.lineTo(w - m, spring); }
+      g.lineTo(w - m, bottom); g.closePath();
+    };
+    const grd = g.createLinearGradient(0, top, 0, bottom);
+    grd.addColorStop(0, '#fffdf4'); grd.addColorStop(0.32, '#fff1d2'); grd.addColorStop(0.7, '#ffdda0'); grd.addColorStop(1, '#f3ac56');
+    g.fillStyle = grd; path(); g.fill();
+    g.save(); path(); g.clip();
+    // 窗帘柔光、玻璃反光
+    const rg = g.createRadialGradient(cx, h * 0.64, 8, cx, h * 0.6, w * 0.78);
+    rg.addColorStop(0, 'rgba(255,255,245,.7)'); rg.addColorStop(.55, 'rgba(255,238,195,.18)'); rg.addColorStop(1, 'rgba(255,160,60,0)');
+    g.fillStyle = rg; g.fillRect(0, 0, w, h);
+    // 窗棂：先以暗色画出骨架，再叠一点金色高光
+    g.strokeStyle = '#2a1408'; g.lineCap = 'round';
+    g.lineWidth = 12; g.beginPath(); g.moveTo(cx, top); g.lineTo(cx, bottom); g.stroke();
+    g.lineWidth = 9;
+    for (const yy of arch ? [spring, 304, 404] : [150, 280, 406]) { g.beginPath(); g.moveTo(m, yy); g.lineTo(w - m, yy); g.stroke(); }
+    for (const xx of [w * 0.34, w * 0.66]) { g.beginPath(); g.moveTo(xx, spring); g.lineTo(xx, bottom); g.stroke(); }
+    if (arch) {
+      g.lineWidth = 8; g.beginPath(); g.arc(cx, 112, 40, 0, TAU); g.stroke();
+      g.beginPath(); g.arc(cx, 112, 14, 0, TAU); g.stroke();
+      g.beginPath(); g.moveTo(cx, spring); g.lineTo(w * 0.34, 160); g.stroke();
+      g.beginPath(); g.moveTo(cx, spring); g.lineTo(w * 0.66, 160); g.stroke();
+    } else {
+      g.lineWidth = 7; g.beginPath(); g.moveTo(m + 8, top + 18); g.lineTo(w - m - 8, top + 18); g.stroke();
+      g.fillStyle = 'rgba(40,18,6,.9)';
+      for (const xx of [w * 0.34, w * 0.66]) for (const yy of [150, 280, 406]) g.fillRect(xx - 6, yy - 6, 12, 12);
+    }
+    g.restore();
+    // 发光外框（叠加模式下暗色不会显现，所以用半透明亮边模拟石框被灯照亮）
+    path(); g.strokeStyle = 'rgba(255,238,196,.8)'; g.lineWidth = 11; g.stroke();
+    path(); g.strokeStyle = 'rgba(255,255,240,.95)'; g.lineWidth = 3; g.stroke();
+  });
+}
+const classicArchTex = fwClassicWindowTex(true), classicRectTex = fwClassicWindowTex(false);
+
+// 现代高楼夜景窗格：三种点亮密度，做白宫背后的贵阳城市天际线
+function fwCityTex(seed, density, coolBias) {
+  return makeCanvasTex(256, 512, (g, w, h) => {
+    const r = mulberry32(seed);
+    const bg = g.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#111827'); bg.addColorStop(.55, '#0c1426'); bg.addColorStop(1, '#070b16');
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    const cols = 10, rows = 24, cw = w / cols, ch = h / rows;
+    for (let i = 1; i < cols; i++) { g.fillStyle = 'rgba(120,145,190,.12)'; g.fillRect(i * cw - 1, 0, 2, h); }
+    for (let j = 0; j < rows; j++) {
+      const rowLit = r() < 0.84 ? 1 : 0.28, band = r() < 0.14 ? 1 : 0;   // 偶尔整层熄灯 / 整层亮灯
+      g.fillStyle = 'rgba(165,190,235,.11)'; g.fillRect(0, j * ch, w, 2);
+      for (let i = 0; i < cols; i++) {
+        const lit = r() < density * rowLit + band * 0.5;
+        if (!lit) { g.fillStyle = 'rgba(4,8,18,.55)'; g.fillRect(i * cw + 4, j * ch + 5, cw - 8, ch - 11); continue; }
+        const wc = r() < coolBias;
+        g.fillStyle = wc ? (r() < .5 ? '#b8dcff' : '#8fc3ff') : (r() < .6 ? '#ffd79a' : '#ffc574');
+        g.globalAlpha = 0.42 + r() * 0.58;
+        g.fillRect(i * cw + 5, j * ch + 5, cw - 10, ch - 11);
+        g.globalAlpha = 1;
+      }
+    }
+    // 立面竖向反光
+    const sh = g.createLinearGradient(0, 0, w, 0);
+    sh.addColorStop(0, 'rgba(0,0,0,.35)'); sh.addColorStop(.3, 'rgba(255,255,255,.06)'); sh.addColorStop(.52, 'rgba(0,0,0,.25)'); sh.addColorStop(1, 'rgba(80,120,200,.12)');
+    g.fillStyle = sh; g.fillRect(0, 0, w, h);
+  });
+}
+const cityTexA = fwCityTex(101, 0.42, 0.48), cityTexB = fwCityTex(202, 0.55, 0.32), cityTexC = fwCityTex(303, 0.32, 0.62);
+
+// 新材质：只扩展 MATS，不改动原有城堡材质
+Object.assign(MATS, {
+  whiteStone:   stoneMat(0xf2efe7, { roughness: .88, metalness: .025, emissive: 0x2b2012, emissiveIntensity: .10 }),
+  baiStone:     stoneMat(0xfff1dc, { roughness: .82, metalness: .02, emissive: 0x5c4528, emissiveIntensity: .32 }),
+  baiTrim:      stoneMat(0xfff6e6, { roughness: .76, metalness: .04, emissive: 0x60492b, emissiveIntensity: .34 }),
+  whiteTrim:    stoneMat(0xe8decb, { roughness: .82, metalness: .04, emissive: 0x241a0d, emissiveIntensity: .08 }),
+  whiteWarm:    stoneMat(0xdccfb9, { roughness: .95, metalness: .02 }),
+  ivoryStone:   stoneMat(0xe8dcc4, { roughness: .87, metalness: .025, emissive: 0x2a2012, emissiveIntensity: .085 }),
+  honeyStone:   stoneMat(0xd9bf96, { roughness: .9, metalness: .03 }),
+  alpineStone:  stoneMat(0xd9d5cb, { roughness: .9, metalness: .02, emissive: 0x161a22, emissiveIntensity: .07 }),
+  alpineDark:   stoneMat(0x8c877f, { roughness: .96, metalness: .02 }),
+  roseStone:    stoneMat(0xa97b6e, { roughness: .92, metalness: .02 }),
+  slateRoof:    roofMat(0x2a3650, 0x060b18),
+  slateDark:    roofMat(0x1a2438, 0x03060e),
+  copperRoof:   roofMat(0x2e6a68, 0x061715),
+  goldBright:   std({ color: 0xffd58a, metalness: .82, roughness: .3, emissive: 0x7a4a14, emissiveIntensity: .42 }),
+  lampGold:     new THREE.MeshBasicMaterial({ color: hdr(3.25, 2.05, 0.92) }),
+  lampWarmWhite:new THREE.MeshBasicMaterial({ color: hdr(2.75, 2.12, 1.5) }),
+  lampRed:      new THREE.MeshBasicMaterial({ color: hdr(3.4, 0.32, 0.18) }),
+  winClassicWarm: new THREE.MeshBasicMaterial({ map: classicArchTex, color: hdr(1.72, 1.18, 0.66), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+  winClassicRect: new THREE.MeshBasicMaterial({ map: classicRectTex, color: hdr(1.62, 1.16, 0.70), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+  winClassicSoft: new THREE.MeshBasicMaterial({ map: classicArchTex, color: hdr(1.05, 0.90, 0.72), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+  winClassicCool: new THREE.MeshBasicMaterial({ map: classicRectTex, color: hdr(0.62, 0.82, 1.22), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+  cityA: new THREE.MeshBasicMaterial({ map: cityTexA }),
+  cityB: new THREE.MeshBasicMaterial({ map: cityTexB }),
+  cityC: new THREE.MeshBasicMaterial({ map: cityTexC }),
+  cityGlass: new THREE.MeshBasicMaterial({ map: cityTexB, color: new THREE.Color(0.72, 0.96, 1.36) }),
+  hedge:       std({ color: 0x143b24, roughness: .95, metalness: 0 }),
+  hedgeLight:  std({ color: 0x1f5532, roughness: .92, metalness: 0 }),
+  pineDark:    std({ color: 0x0b231d, roughness: 1.0 }),
+  pineMid:     std({ color: 0x12332a, roughness: 1.0 }),
+  marble:      std({ color: 0xe1e2e2, roughness: .34, metalness: .12 }),
+  gravel:      std({ color: 0x796b5a, roughness: 1.0 }),
+  gravelDark:  std({ color: 0x554b40, roughness: 1.0 }),
+  lawn:        std({ color: 0x163d27, roughness: .98 }),
+  flowerRose:  std({ color: 0xc84d6f, roughness: .75, emissive: 0x3a0e1c, emissiveIntensity: .35 }),
+  flowerGold:  std({ color: 0xf0b650, roughness: .75, emissive: 0x4a2a06, emissiveIntensity: .4 }),
+  flowerLilac: std({ color: 0x9a7de0, roughness: .75, emissive: 0x22133d, emissiveIntensity: .3 }),
+  basinWater:  std({ color: 0x0b3948, roughness: .08, metalness: .55, emissive: 0x08242c, emissiveIntensity: .55 }),
+  fountainSpray: new THREE.MeshBasicMaterial({ color: hdr(1.15, 1.55, 2.05), transparent: true, opacity: .42, blending: THREE.AdditiveBlending, depthWrite: false }),
+});
+
+// 四边收分台体（法式孟莎屋顶 / 塔座 / 基座）：世界坐标底部在 y=0，水平居中
+function fwFrustumGeo(wB, dB, wT, dT, h) {
+  const b = [[-wB / 2, 0, -dB / 2], [wB / 2, 0, -dB / 2], [wB / 2, 0, dB / 2], [-wB / 2, 0, dB / 2]];
+  const t = [[-wT / 2, h, -dT / 2], [wT / 2, h, -dT / 2], [wT / 2, h, dT / 2], [-wT / 2, h, dT / 2]];
+  const quads = [[3, 2, 6, 7], [2, 1, 5, 6], [1, 0, 4, 5], [0, 3, 7, 4], [7, 6, 5, 4], [0, 1, 2, 3]];
+  const pos = [], uv = [];
+  for (const q of quads) {
+    const pts = q.map(i => (i < 4 ? b[i] : t[i - 4]));
+    const tri = [0, 1, 2, 0, 2, 3], uvq = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    for (const i of tri) { pos.push(...pts[i]); uv.push(...uvq[i]); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  return g;
+}
+// 三角山花（沿 z 方向挤出 depth，底边在 y=0）
+function fwGableGeo(w, h, depth) {
+  const z = depth / 2, v = [[-w / 2, 0, z], [w / 2, 0, z], [0, h, z], [-w / 2, 0, -z], [w / 2, 0, -z], [0, h, -z]];
+  const tris = [0, 1, 2, 5, 4, 3, 0, 3, 4, 0, 4, 1, 1, 4, 5, 1, 5, 2, 2, 5, 3, 2, 3, 0];
+  const pos = []; for (const i of tris) pos.push(...v[i]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(pos.length / 3 * 2).fill(0.5), 2));
+  g.computeVertexNormals(); return g;
+}
+function fwFB(b, key, w, h, d, x, yBase, z, ry = 0) { b.add(G.box(w, h, d), key, T(x, yBase + h / 2, z, 0, ry, 0)); }
+function fwCyl(b, key, rt, rb, h, seg, x, yBase, z) { b.add(G.cyl(rt, rb, h, seg), key, T(x, yBase + h / 2, z)); }
+function fwWin(b, key, x, y, z, w, h, ry = 0) { b.add(G.plane(w, h), key, T(x, y, z, 0, ry, 0)); }
+function fwMansard(b, key, wB, dB, wT, dT, h, x, yBase, z) { b.add(fwFrustumGeo(wB, dB, wT, dT, h), key, T(x, yBase, z)); }
+function fwPerimeter(b, key, x, z, w, d, y, th = 0.22) {
+  b.add(G.box(w, th, th), key, T(x, y, z + d / 2, 0, 0, 0));
+  b.add(G.box(w, th, th), key, T(x, y, z - d / 2, 0, 0, 0));
+  b.add(G.box(th, th, d), key, T(x + w / 2, y, z, 0, 0, 0));
+  b.add(G.box(th, th, d), key, T(x - w / 2, y, z, 0, 0, 0));
+}
+function fwBalustrade(b, key, x1, z1, x2, z2, y, h = 1.55, gap = 1.1, thick = 0.46) {
+  const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz); if (len < 0.2) return;
+  const ry = Math.atan2(-dz, dx), mx = (x1 + x2) / 2, mz = (z1 + z2) / 2;
+  b.add(G.box(len, h * 0.18, thick * 1.35), key, T(mx, y + h, mz, 0, ry, 0));
+  b.add(G.box(len, h * 0.16, thick * 1.1), key, T(mx, y + h * 0.12, mz, 0, ry, 0));
+  const n = Math.max(1, Math.floor(len / gap));
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) / n, px = x1 + dx * t, pz = z1 + dz * t;
+    b.add(G.cyl(0.11, 0.17, h * 0.72, 6), key, T(px, y + h * 0.48, pz));
+  }
+  if (len > 5) {
+    const np = Math.max(2, Math.round(len / 5.2) + 1);
+    for (let i = 0; i < np; i++) {
+      const t = i / (np - 1), px = x1 + dx * t, pz = z1 + dz * t;
+      b.add(G.box(thick * 1.25, h * 1.18, thick * 1.25), key, T(px, y + h * 0.59, pz, 0, ry, 0));
+      b.add(G.box(thick * 1.5, 0.18, thick * 1.5), key, T(px, y + h * 1.22, pz, 0, ry, 0));
+    }
+  }
+}
+function fwLampPost(b, x, y, z, h = 3.4, globe = 0.36) {
+  fwCyl(b, 'iron', 0.14, 0.22, h, 8, x, y, z);
+  fwCyl(b, 'whiteTrim', 0.38, 0.46, 0.32, 10, x, y, z);
+  b.add(G.sph(globe, 10, 8), 'lampGlow', T(x, y + h + globe * 0.55, z));
+  fwCyl(b, 'lampGold', 0.08, 0.22, 0.25, 8, x, y + h - 0.05, z);
+}
+function fwTopiary(b, x, y, z, h = 2.8, r = 1.05, lit = false, seed = 1) {
+  const rnd = mulberry32(seed);
+  fwCyl(b, 'wood', 0.16, 0.24, h * 0.42, 6, x, y, z);
+  fwCyl(b, 'hedge', r * 0.2, r, h * 0.55, 10, x, y + h * 0.28, z);
+  b.add(G.sph(r * 0.32, 9, 7), 'hedgeLight', T(x, y + h * 0.82, z));
+  if (lit) for (let i = 0; i < 9; i++) {
+    const a = rnd() * TAU, rr = r * (0.28 + rnd() * 0.55), yy = y + h * (0.34 + rnd() * 0.48);
+    b.add(G.sph(0.085, 5, 4), 'lampGold', T(x + Math.cos(a) * rr, yy, z + Math.sin(a) * rr));
+  }
+}
+function fwRoofDormer(b, x, y, z, w, h, body = 'whiteStone', roof = 'slateDark', win = 'winClassicWarm', ry = 0) {
+  b.add(G.box(w, h, w), body, T(x, y + h / 2, z, 0, ry, 0));
+  b.add(fwGableGeo(w + 0.6, h * 0.55, w + 0.9), roof, T(x, y + h, z, 0, ry, 0));
+  const nx = Math.sin(ry), nz = Math.cos(ry), off = w * 0.46 + 0.03;
+  fwWin(b, win, x + nx * off, y + h * 0.52, z + nz * off, w * 0.52, h * 0.64, ry);
+}
+function fwPine(b, x, y, z, h = 10, s = 1) {
+  fwCyl(b, 'wood', 0.22 * s, 0.42 * s, h * 0.4, 6, x, y, z);
+  for (let k = 0; k < 4; k++) {
+    const t = k / 4, rr = (1 - t * 0.68) * 1.9 * s, hh = h * (0.38 - t * 0.04), yy = y + h * (0.22 + t * 0.2);
+    b.add(G.cone(rr, hh, 8), k % 2 ? 'pineMid' : 'pineDark', T(x, yy + hh / 2, z, 0, k * 0.7, 0));
+  }
+}
+function fwRoundTree(b, x, y, z, h = 8, r = 3.2, key = 'hedge', rnd = Math.random) {
+  fwCyl(b, 'wood', 0.28, 0.45, h * 0.52, 7, x, y, z);
+  for (let k = 0; k < 6; k++) {
+    const a = rnd() * TAU, rr = k === 0 ? 0 : r * 0.45 * rnd();
+    b.add(G.sph(r * (k === 0 ? 0.88 : 0.58 + rnd() * 0.25), 9, 7), key, T(x + Math.cos(a) * rr, y + h * (0.66 + rnd() * 0.26), z + Math.sin(a) * rr));
+  }
+}
+function fwPointLight(root, x, y, z, color, intensity, dist, decay = 2) {
+  const l = new THREE.PointLight(color, intensity, dist, decay); l.position.set(x, y, z); root.add(l); return l;
+}
+function fwCrenels(b, key, x1, z1, x2, z2, y, h = 1.0, w = 1.0, gap = 1.0) {
+  const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz); if (len < 0.4) return;
+  const ry = Math.atan2(-dz, dx), n = Math.max(1, Math.round(len / (w + gap)));
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) / n, px = x1 + dx * t, pz = z1 + dz * t;
+    b.add(G.box(len / n * (w / (w + gap)), h, 0.9), key, T(px, y + h / 2, pz, 0, ry, 0));
+  }
+}
+function fwHedgeSeg(b, key, x1, z1, x2, z2, y, h = 0.8, th = 0.6) {
+  const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz); if (len < 0.05) return;
+  const ry = Math.atan2(-dz, dx);
+  b.add(G.box(len, h, th), key, T((x1 + x2) / 2, y + h / 2, (z1 + z2) / 2, 0, ry, 0));
+}
+function fwHedgeArc(b, key, cx, cz, rx, rz, a0, a1, y, h = 0.8, th = 0.55, segs = 14) {
+  for (let i = 0; i < segs; i++) {
+    const t0 = i / segs, t1 = (i + 1) / segs, A = lerp(a0, a1, t0), B = lerp(a0, a1, t1);
+    fwHedgeSeg(b, key, cx + Math.cos(A) * rx, cz + Math.sin(A) * rz, cx + Math.cos(B) * rx, cz + Math.sin(B) * rz, y, h, th);
+  }
+}
+function fwRidgeRing(R, hMin, hMax, colLowHex, colHighHex, seed, freq, baseY, snow = 0) {
+  const segs = 256, pos = [], col = [], idx = [];
+  const cLow = new THREE.Color(colLowHex), cHigh = new THREE.Color(colHighHex), tc = new THREE.Color();
+  for (let i = 0; i <= segs; i++) {
+    const th = i / segs * TAU, nx = Math.cos(th) * freq, nz = Math.sin(th) * freq;
+    const n = fbm2(nx + seed, nz - seed * 1.3, 5);
+    const det = fbm2(nx * 4.3 + seed * 5.1, nz * 4.3 - seed * 2.7, 4);
+    const ridge = Math.pow(clamp((n - 0.16) / 0.62, 0, 1), 1.7);
+    const peak = Math.pow(Math.abs(Math.sin(th * 7.0 + seed * 2.1)), 3.0) * 0.22 + Math.pow(Math.abs(Math.sin(th * 13.0 - seed)), 5.0) * 0.12
+      + Math.pow(Math.abs(Math.sin(th * 23.0 + seed * 1.7)), 3.0) * 0.06;
+    const h = hMin + (hMax - hMin) * clamp(ridge * 0.88 + peak * (0.42 + 0.8 * n), 0, 1.16) * (0.72 + 0.46 * det);
+    const x = Math.sin(th) * R, z = Math.cos(th) * R;
+    pos.push(x, baseY, z, x, baseY + h, z);
+    tc.copy(cLow).multiplyScalar(0.52 + 0.2 * det); col.push(tc.r, tc.g, tc.b);
+    tc.copy(cLow).lerp(cHigh, clamp((h - hMin) / (hMax - hMin + 1e-4), 0, 1));
+    if (snow > 0) {
+      const sv = smoothstep(snow - 0.12, snow + 0.15, (h - hMin) / (hMax - hMin + 1e-4)) * (0.55 + 0.45 * det);
+      tc.lerp(new THREE.Color(0.72, 0.82, 0.97), clamp(sv, 0, 0.86));
+    }
+    tc.multiplyScalar(0.86 + 0.28 * det); col.push(tc.r, tc.g, tc.b);
+  }
+  for (let i = 0; i < segs; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: true, side: THREE.DoubleSide }));
+  m.frustumCulled = false; scene.add(m); return m;
+}
+
+/* =========================================================================
+   7.9.1 贵阳「花果园白宫」：依山退台的欧式白色宫殿 + 湖面倒影 + 贵阳城市天际线
+   ========================================================================= */
+function buildGuiyangScene() {
+  const root = new THREE.Group(); root.name = 'scene_guiyang'; scene.add(root);
+  const b = new GeoBatch(), sb = new GeoBatch();
+  const Y0 = 9.0, PROM = 5.5, rnd = mulberry32(9611);
+
+  // —— 滨湖台基、宫前平台与正面大台阶（白色花岗岩挡墙 + 倒影）
+  fwFB(b, 'baiStone', 170, 10.4, 64, 0, -5.0, -1);                 // 挡水基座（顶部 5.4）
+  fwFB(b, 'marble', 172, 0.55, 66, 0, 5.4, -1);                      // 滨湖铺装（顶部 5.95）
+  fwFB(b, 'baiStone', 150, 3.3, 54, 0, 5.9, -4);                     // 主台基（顶部 9.2）
+  fwFB(b, 'marble', 152, 0.55, 56, 0, 9.15, -4);                      // 台基压顶（顶部 9.7）
+  const P_Y = 9.7;                                                    // 宫殿落脚标高
+  // 正面 12 级宽台阶
+  for (let i = 0; i < 12; i++) {
+    const top = P_Y - i * 0.30, z = 23.2 + i * 0.52, d = 0.62;
+    fwFB(b, i % 2 ? 'baiTrim' : 'marble', 34, Math.max(0.25, top - 5.65), d, 0, 5.65, z);
+  }
+  // 台阶两侧斜扶手墙（阶梯式收分）与灯柱
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 6; i++) {
+      const top = P_Y - i * 0.56 + 0.95, z = 23.4 + i * 1.0;
+      fwFB(b, 'baiTrim', 1.35, Math.max(0.5, top - 5.6), 1.16, s * 17.8, 5.6, z);
+    }
+    fwLampPost(b, s * 17.8, P_Y + 0.95, 23.3, 2.8, 0.42);
+    fwLampPost(b, s * 17.8, 5.7, 29.3, 3.2, 0.42);
+  }
+  // 台基与前廊栏杆
+  fwBalustrade(b, 'baiTrim', -77, 22.6, -18.4, 22.6, P_Y, 1.55, 1.0);
+  fwBalustrade(b, 'baiTrim', 18.4, 22.6, 77, 22.6, P_Y, 1.55, 1.0);
+  fwBalustrade(b, 'baiTrim', -77, -28, -77, 22.6, P_Y, 1.45, 1.15);
+  fwBalustrade(b, 'baiTrim', 77, -28, 77, 22.6, P_Y, 1.45, 1.15);
+  // 滨湖步道栏杆与灯
+  fwBalustrade(b, 'baiTrim', -84.5, 29.6, -18.6, 29.6, PROM, 1.25, 1.25);
+  fwBalustrade(b, 'baiTrim', 18.6, 29.6, 84.5, 29.6, PROM, 1.25, 1.25);
+  for (const s of [-1, 1]) for (const ax of [22.5, 36, 49.5, 63, 76.5]) fwLampPost(b, s * ax, PROM, 28.9, 3.5, 0.44);
+
+  // —— 宫殿主体：由下至上五层退台，白色石灰岩 + 深蓝灰孟莎屋顶 + 金色檐线
+  // 第一层：横向展开的基座主体 + 两翼角楼
+  fwFB(b, 'baiStone', 96, 20.0, 30, 0, P_Y, -1);
+  fwFB(b, 'baiTrim', 98, 1.0, 32, 0, P_Y + 19.1, -1);
+  fwFB(b, 'baiTrim', 96, 4.2, 1.2, 0, P_Y, 14.0);                // 底层粗石基脚
+  for (const s of [-1, 1]) {
+    const px = s * 38;
+    fwFB(b, 'baiStone', 17, 23, 26, px, P_Y, 3);
+    fwFB(b, 'baiTrim', 17.2, 4.6, 1.1, px, P_Y, 15.9);
+    fwFB(b, 'baiTrim', 18.2, 0.9, 27.2, px, P_Y + 22.1, 3);
+    fwMansard(b, 'slateRoof', 18.8, 27.6, 11.6, 17.6, 8.8, px, P_Y + 23, 3);
+    fwPerimeter(b, 'lampGold', px, 3, 18.9, 27.7, P_Y + 23.08, 0.2);
+    fwPerimeter(b, 'lampGold', px, 3, 12.0, 18.0, P_Y + 31.8, 0.18);
+    // 角楼孟莎屋顶老虎窗（正面 3 个）
+    for (const dx of [-4.4, 0, 4.4]) fwRoofDormer(b, px + dx, P_Y + 25.4, 13.6, 2.2, 3.0, 'baiStone', 'slateDark', 'winClassicWarm');
+    // 角楼立面：两排三列窗 + 顶部金饰瓶
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 3; c++) fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', px + (c - 1) * 4.6, P_Y + (r ? 16.1 : 8.0), 16.06, 2.45, r ? 5.4 : 4.9);
+    b.add(G.cyl(0.55, 0.85, 1.7, 8), 'goldBright', T(px - 7.4, P_Y + 32.4, 15.2));
+    b.add(G.sph(0.55, 8, 6), 'goldBright', T(px - 7.4, P_Y + 33.5, 15.2));
+  }
+  // —— 两侧外翼宫（把白宫的横向体量拉到约 152m，形成「宽台基 + 双金穹顶」的贵阳白宫标志轮廓）
+  for (const s of [-1, 1]) {
+    const wx = s * 63.5, wz = -2;
+    fwFB(b, 'baiStone', 25, 18.6, 28, wx, P_Y, wz);
+    fwFB(b, 'baiTrim', 25.4, 4.4, 1.15, wx, P_Y, wz + 14.0);
+    fwFB(b, 'baiTrim', 26.4, 0.95, 29.4, wx, P_Y + 18.1, wz);
+    // 外翼竖向壁柱 + 孟莎屋顶
+    for (const dx of [-11.6, -5.8, 0, 5.8, 11.6]) fwFB(b, 'baiTrim', 1.15, 18.3, 1.0, wx + dx, P_Y, wz + 14.12);
+    fwMansard(b, 'slateRoof', 26.6, 29.6, 16.6, 19.6, 7.4, wx, P_Y + 18.9, wz);
+    fwPerimeter(b, 'lampGold', wx, wz, 26.7, 29.7, P_Y + 18.98, 0.2);
+    fwPerimeter(b, 'lampGold', wx, wz, 16.8, 19.8, P_Y + 26.2, 0.16);
+    for (const dx of [-9.6, -3.2, 3.2, 9.6]) fwRoofDormer(b, wx + dx, P_Y + 21.2, wz + 13.2, 2.2, 2.9, 'baiStone', 'slateDark', 'winClassicWarm');
+    // 外翼立面：上下两排古典拱窗
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++)
+      fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', wx + (c - 1.5) * 5.35, P_Y + (r ? 13.5 : 6.3), wz + 14.08, 2.6, r ? 5.7 : 5.1);
+    for (const rz of [-8.2, -1.8, 4.6]) for (let r = 0; r < 2; r++)
+      fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', wx + s * 12.58, P_Y + (r ? 13.5 : 6.3), wz + rz, 2.35, r ? 5.2 : 4.7, s * Math.PI / 2);
+    // 屋顶中央金穹顶灯亭（鼓座 + 拱窗 + 金穹顶 + 尖顶金球）
+    fwFB(b, 'baiStone', 10.6, 4.6, 10.6, wx, P_Y + 23.6, wz);
+    fwFB(b, 'baiTrim', 11.5, 0.55, 11.5, wx, P_Y + 28.1, wz);
+    fwCyl(b, 'baiStone', 4.25, 4.25, 4.6, 20, wx, P_Y + 28.7, wz);
+    fwCyl(b, 'baiTrim', 4.75, 4.75, 0.55, 20, wx, P_Y + 33.3, wz);
+    for (let k = 0; k < 10; k++) {
+      const a = k / 10 * TAU + Math.PI / 10;
+      fwWin(b, 'winClassicWarm', wx + Math.sin(a) * 4.22, P_Y + 31.1, wz + Math.cos(a) * 4.22, 1.45, 2.9, a);
+    }
+    b.add(lathe([[4.48, 0], [4.4, 0.7], [4.0, 1.65], [3.3, 2.8], [2.3, 3.9], [1.2, 4.75], [0.48, 5.25], [0.26, 5.45]], 28), 'goldBright', T(wx, P_Y + 33.8, wz));
+    fwCyl(b, 'goldBright', 0.36, 0.6, 2.2, 10, wx, P_Y + 39.05, wz);
+    b.add(G.sph(0.7, 10, 8), 'goldBright', T(wx, P_Y + 41.65, wz));
+    fwCyl(b, 'goldBright', 0.07, 0.11, 3.2, 6, wx, P_Y + 42.1, wz);
+    // 外翼屋顶金饰瓶
+    for (const dx of [-12.1, 12.1]) {
+      b.add(G.cyl(0.4, 0.62, 1.5, 8), 'goldBright', T(wx + dx, P_Y + 26.2, wz + 12.6));
+      b.add(G.sph(0.45, 8, 6), 'goldBright', T(wx + dx, P_Y + 27.2, wz + 12.6));
+    }
+  }
+  // 第一层两翼窗（避开中央门廊）
+  for (const s of [-1, 1]) for (let r = 0; r < 2; r++) for (let c = 0; c < 3; c++) {
+    const x = s * (20.4 + c * 4.1);
+    fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', x, P_Y + (r ? 14.2 : 6.2), 14.08, 2.45, r ? 5.6 : 4.8);
+  }
+  // 第一层两侧与背面窗（环视可见）
+  for (const s of [-1, 1]) for (let r = 0; r < 2; r++) for (let c = 0; c < 5; c++) {
+    fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', s * 48.08, P_Y + (r ? 14.2 : 6.2), 8 - c * 4.5, 2.35, r ? 5.2 : 4.6, s * Math.PI / 2);
+  }
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 18; c++) fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', -40 + c * 4.7, P_Y + (r ? 14.2 : 6.2), -16.08, 2.35, r ? 5.2 : 4.6, Math.PI);
+
+  // —— 中央门廊：六根巨柱 + 拱门 + 三角山花（金色描边）
+  for (let i = 0; i < 6; i++) {
+    const cx = -10.5 + i * 4.2;
+    fwFB(b, 'baiTrim', 2.15, 0.9, 2.15, cx, P_Y, 18.6);
+    fwCyl(b, 'baiTrim', 0.70, 0.84, 16.4, 14, cx, P_Y + 0.9, 18.6);
+    fwFB(b, 'baiTrim', 2.25, 0.8, 2.25, cx, P_Y + 17.3, 18.6);
+    fwFB(b, 'goldBright', 2.4, 0.35, 2.4, cx, P_Y + 18.1, 18.6);
+  }
+  fwFB(b, 'baiStone', 28, 2.2, 6.0, 0, P_Y + 18.4, 17.0);
+  fwFB(b, 'baiTrim', 29.2, 0.55, 7.0, 0, P_Y + 20.55, 17.0);
+  b.add(fwGableGeo(28, 5.8, 5.4), 'baiTrim', T(0, P_Y + 21.1, 17.1));
+  // 山花金色斜边
+  const gSlope = Math.atan2(5.8, 14.0), gLen = Math.hypot(14.0, 5.8);
+  for (const s of [-1, 1]) {
+    b.add(G.box(gLen, 0.24, 0.24), 'lampGold', T(s * 7.0, P_Y + 21.1 + 2.9, 19.82, 0, 0, s * -gSlope));
+    fwFB(b, 'baiTrim', 1.05, 6.3, 1.05, s * 14.2, P_Y + 21.1, 18.0);
+    b.add(G.sph(0.55, 8, 6), 'goldBright', T(s * 14.2, P_Y + 28.1, 18.0));
+  }
+  // 门廊后的三个高大拱门 + 门厅暖光
+  for (const cx of [-4.2, 0, 4.2]) fwWin(b, 'winClassicWarm', cx, P_Y + 5.9, 14.15, 3.25, 10.4);
+  fwFB(b, 'lampWarmWhite', 3.0, 0.5, 0.2, 0, P_Y + 0.1, 14.2);
+
+  // 第一层屋顶露台栏杆（门廊两侧）
+  fwBalustrade(b, 'baiTrim', -44, 14.2, -15.2, 14.2, P_Y + 20.0, 1.45, 1.05);
+  fwBalustrade(b, 'baiTrim', 15.2, 14.2, 44, 14.2, P_Y + 20.0, 1.45, 1.05);
+
+  // 第二层（主楼上层 31→49）+ 侧翼高亭
+  const Y2 = P_Y + 20.0;
+  fwFB(b, 'baiStone', 66, 19.0, 24, 0, Y2, -4);
+  fwFB(b, 'baiTrim', 68, 0.95, 26, 0, Y2 + 18.6, -4);
+  fwPerimeter(b, 'lampGold', 0, -4, 68.1, 26.1, Y2 + 19.55, 0.2);
+  // 主楼正面两排窗（中央留空给上层前廊）
+  for (const s of [-1, 1]) for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) {
+    const x = s * (14.8 + c * 4.15);
+    fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', x, Y2 + (r ? 13.7 : 5.8), 8.08, 2.45, r ? 5.6 : 5.1);
+  }
+  // 第二层侧面与背面窗
+  for (const s of [-1, 1]) for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) {
+    fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', s * 33.08, Y2 + (r ? 13.7 : 5.8), 2.5 - c * 4.5, 2.35, r ? 5.2 : 4.7, s * Math.PI / 2);
+  }
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 11; c++) fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', -25 + c * 5.0, Y2 + (r ? 13.7 : 5.8), -16.08, 2.4, r ? 5.2 : 4.7, Math.PI);
+  // 第二层两翼高亭（带孟莎屋顶）
+  for (const s of [-1, 1]) {
+    const px = s * 30.4;
+    fwFB(b, 'baiStone', 13, 19.0, 22, px, Y2, -1);
+    fwFB(b, 'baiTrim', 14.2, 0.85, 23.2, px, Y2 + 18.5, -1);
+    fwMansard(b, 'slateRoof', 14.8, 23.7, 8.6, 15.2, 8.2, px, Y2 + 19.4, -1);
+    fwPerimeter(b, 'lampGold', px, -1, 14.9, 23.8, Y2 + 19.5, 0.18);
+    fwPerimeter(b, 'lampGold', px, -1, 8.9, 15.5, Y2 + 27.4, 0.16);
+    for (const dx of [-3.6, 0, 3.6]) fwRoofDormer(b, px + dx, Y2 + 21.3, 10.3, 2.0, 2.7, 'baiStone', 'slateDark', 'winClassicWarm');
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 3; c++) fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', px + (c - 1) * 3.9, Y2 + (r ? 13.5 : 5.6), 10.08, 2.15, r ? 5.3 : 4.8);
+    b.add(G.cyl(0.42, 0.7, 1.5, 8), 'goldBright', T(px - 5.6, Y2 + 27.6, 11.0));
+    b.add(G.sph(0.42, 8, 6), 'goldBright', T(px - 5.6, Y2 + 28.5, 11.0));
+  }
+
+  // 第三层（48→66）+ 中央柱廊前廊 + 第三层侧亭
+  const Y3 = Y2 + 19.0;
+  fwFB(b, 'baiStone', 44, 18.0, 20, 0, Y3, -6);
+  fwFB(b, 'baiTrim', 46, 0.9, 22, 0, Y3 + 17.6, -6);
+  fwPerimeter(b, 'lampGold', 0, -6, 46.1, 22.1, Y3 + 18.5, 0.2);
+  for (const s of [-1, 1]) for (let r = 0; r < 2; r++) for (let c = 0; c < 3; c++) {
+    fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', s * (12.7 + c * 4.2), Y3 + (r ? 12.8 : 5.2), 4.08, 2.45, r ? 5.3 : 4.9);
+  }
+  for (const s of [-1, 1]) for (let r = 0; r < 2; r++) for (let c = 0; c < 3; c++) fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', s * 22.08, Y3 + (r ? 12.8 : 5.2), 1 - c * 4.4, 2.3, r ? 5.0 : 4.6, s * Math.PI / 2);
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 8; c++) fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', -14 + c * 4.0, Y3 + (r ? 12.8 : 5.2), -16.08, 2.35, r ? 5.0 : 4.6, Math.PI);
+  // 第三层中央柱廊（6 柱 + 拱窗 + 山花）
+  for (let i = 0; i < 6; i++) {
+    const cx = -7.5 + i * 3.0;
+    fwFB(b, 'baiTrim', 1.2, 0.55, 1.2, cx, Y3 + 0.2, 7.2);
+    fwCyl(b, 'baiTrim', 0.48, 0.58, 13.2, 12, cx, Y3 + 0.75, 7.2);
+    fwFB(b, 'baiTrim', 1.32, 0.55, 1.32, cx, Y3 + 13.95, 7.2);
+    fwFB(b, 'goldBright', 1.45, 0.28, 1.45, cx, Y3 + 14.5, 7.2);
+  }
+  fwFB(b, 'baiStone', 21.5, 1.8, 4.8, 0, Y3 + 14.75, 5.9);
+  fwFB(b, 'baiTrim', 22.5, 0.45, 5.5, 0, Y3 + 16.55, 5.9);
+  b.add(fwGableGeo(22, 4.6, 4.4), 'baiTrim', T(0, Y3 + 17.0, 6.0));
+  const g3Slope = Math.atan2(4.6, 11.0), g3Len = Math.hypot(11.0, 4.6);
+  for (const s of [-1, 1]) b.add(G.box(g3Len, 0.22, 0.22), 'lampGold', T(s * 5.5, Y3 + 17.0 + 2.3, 8.3, 0, 0, s * -g3Slope));
+  for (const cx of [-5.2, -1.7, 1.7, 5.2]) fwWin(b, 'winClassicWarm', cx, Y3 + 5.2, 4.15, 2.4, 8.4);
+  // 第三层侧亭（带孟莎顶）
+  for (const s of [-1, 1]) {
+    const px = s * 23.4;
+    fwFB(b, 'baiStone', 10, 13.5, 18, px, Y3, -2);
+    fwFB(b, 'baiTrim', 11.0, 0.75, 19.0, px, Y3 + 13.1, -2);
+    fwMansard(b, 'slateRoof', 11.6, 19.6, 6.8, 12.6, 7.8, px, Y3 + 13.85, -2);
+    fwPerimeter(b, 'lampGold', px, -2, 11.7, 19.7, Y3 + 13.95, 0.16);
+    fwPerimeter(b, 'lampGold', px, -2, 7.0, 12.9, Y3 + 21.7, 0.14);
+    for (const dx of [-2.6, 2.6]) fwRoofDormer(b, px + dx, Y3 + 15.3, 6.6, 1.85, 2.4, 'baiStone', 'slateDark', 'winClassicWarm');
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', px + (c - .5) * 4.2, Y3 + (r ? 10.3 : 4.6), 7.08, 2.15, r ? 4.6 : 4.1);
+  }
+
+  // 第四层（冠部 66→80）
+  const Y4 = Y3 + 18.0;
+  fwFB(b, 'baiStone', 26, 14.0, 16, 0, Y4, -6);
+  fwFB(b, 'baiTrim', 28, 0.8, 18, 0, Y4 + 13.6, -6);
+  fwPerimeter(b, 'lampGold', 0, -6, 28.1, 18.1, Y4 + 14.45, 0.2);
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 5; c++) fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', (c - 2) * 4.2, Y4 + (r ? 10.1 : 4.0), 2.08, 2.45, r ? 4.6 : 4.2);
+  for (const s of [-1, 1]) for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) fwWin(b, r ? 'winClassicWarm' : 'winClassicRect', s * 13.08, Y4 + (r ? 10.1 : 4.0), -2.5 - c * 4.5, 2.2, r ? 4.4 : 4.0, s * Math.PI / 2);
+  // 顶部平台栏杆 + 角部小金瓶
+  fwBalustrade(b, 'baiTrim', -13.6, 2.5, -6.0, 2.5, Y4 + 14, 1.35, 0.95);
+  fwBalustrade(b, 'baiTrim', 6.0, 2.5, 13.6, 2.5, Y4 + 14, 1.35, 0.95);
+  fwBalustrade(b, 'baiTrim', -13.6, -14.2, 13.6, -14.2, Y4 + 14, 1.35, 0.95);
+  for (const s of [-1, 1]) {
+    fwFB(b, 'baiStone', 7.0, 9.0, 11.0, s * 16.3, Y4, -5);
+    fwFB(b, 'baiTrim', 8.0, 0.7, 12.0, s * 16.3, Y4 + 8.7, -5);
+    fwMansard(b, 'slateRoof', 8.6, 12.6, 4.6, 7.6, 6.2, s * 16.3, Y4 + 9.4, -5);
+    for (let c = 0; c < 2; c++) fwWin(b, 'winClassicWarm', s * 16.3 + (c - .5) * 3.0, Y4 + 4.4, 0.55, 1.95, 4.6);
+    b.add(G.cyl(0.3, 0.55, 1.4, 8), 'goldBright', T(s * 16.3, Y4 + 15.6, -5));
+  }
+  // 第四层中央顶部平台上的雕花檐口/金饰
+
+  // —— 中央钟楼：塔身 80→100、钟楼 100→109、孟莎顶与金顶尖（总高约 124，低于 135 的俯冲航线）
+  const YT = Y4 + 14.0;   // 80
+  fwFB(b, 'baiStone', 12, 20.0, 12, 0, YT, -6);
+  fwFB(b, 'baiTrim', 13.4, 0.9, 13.4, 0, YT + 19.2, -6);
+  fwPerimeter(b, 'lampGold', 0, -6, 13.5, 13.5, YT + 20.0, 0.2);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) fwFB(b, 'baiTrim', 1.4, 20.0, 1.4, sx * 5.5, YT, -6 + sz * 5.5);
+  for (const dx of [-2.5, 2.5]) { fwWin(b, 'winClassicWarm', dx, YT + 10.2, 0.08, 2.15, 9.5); fwWin(b, 'winClassicWarm', dx, YT + 10.2, -12.08, 2.15, 9.5, Math.PI); }
+  for (const s of [-1, 1]) for (const dz of [-2.5, 2.5]) fwWin(b, 'winClassicWarm', s * 6.08, YT + 10.2, -6 + dz, 2.15, 9.5, s * Math.PI / 2);
+  // 钟楼（四面大拱窗）
+  const YB = YT + 20.0;    // 100
+  fwFB(b, 'baiStone', 9.2, 9.0, 9.2, 0, YB, -6);
+  fwFB(b, 'baiTrim', 10.6, 0.7, 10.6, 0, YB - 0.1, -6);
+  for (const x of [-2.2, 2.2]) fwWin(b, 'winClassicWarm', x, YB + 4.3, -1.32, 2.9, 6.9);
+  for (const x of [-2.2, 2.2]) fwWin(b, 'winClassicWarm', x, YB + 4.3, -10.68, 2.9, 6.9, Math.PI);
+  for (const s of [-1, 1]) for (const z of [-8.2, -3.8]) fwWin(b, 'winClassicWarm', s * 4.68, YB + 4.3, z, 2.9, 6.9, s * Math.PI / 2);
+  // 钟面金环（正面）
+  b.add(G.torus(1.55, 0.18, 8, 24), 'goldBright', T(0, YB + 5.0, -1.05, 0, 0, 0));
+  // 孟莎顶 → 八角灯亭 → 尖顶 + 金球
+  fwMansard(b, 'slateRoof', 10.6, 10.6, 6.0, 6.0, 4.8, 0, YB + 8.9, -6);
+  fwFB(b, 'baiStone', 5.0, 3.0, 5.0, 0, YB + 13.5, -6);
+  for (const [dx, dz, ry] of [[0, 2.56, 0], [0, -14.56, Math.PI], [2.56, -6, Math.PI / 2], [-2.56, -6, -Math.PI / 2]]) fwWin(b, 'winClassicWarm', dx, YB + 15.1, dz, 2.5, 2.3, ry);
+  fwFB(b, 'baiTrim', 5.9, 0.4, 5.9, 0, YB + 16.5, -6);
+  b.add(G.cone(3.45, 5.2, 8), 'slateDark', T(0, YB + 19.25, -6, 0, Math.PI / 8, 0));
+  fwCyl(b, 'goldBright', 0.12, 0.28, 2.4, 8, 0, YB + 21.7, -6);
+  b.add(G.sph(0.5, 10, 8), 'goldBright', T(0, YB + 24.2, -6));
+  // 塔尖小旗杆避雷针
+  fwCyl(b, 'goldBright', 0.05, 0.08, 2.2, 6, 0, YB + 24.5, -6);
+
+  // —— 屋顶金线 / 檐口装饰细节
+  for (const [x, z, w, d, y] of [
+    [0, -1, 90.2, 32.2, P_Y + 19.85], [0, -4, 68.2, 26.2, Y2 + 19.3], [0, -6, 46.2, 22.2, Y3 + 18.25], [0, -6, 28.2, 18.2, Y4 + 14.2],
+  ]) fwPerimeter(b, 'goldBright', x, z, w, d, y, 0.55);
+  // 外翼与台基金色灯带：檐口 + 台基压顶 + 滨湖驳岸，夜景下勾出横向宫殿轮廓
+  for (const s of [-1, 1]) {
+    fwPerimeter(b, 'lampGold', s * 63.5, -2, 26.9, 29.9, P_Y + 19.02, 0.16);
+    fwFB(b, 'lampGold', 150.2, 0.28, 0.3, 0, P_Y + 0.42, 24.2);
+    fwFB(b, 'lampGold', 0.3, 0.28, 48.2, s * 75.1, P_Y + 0.42, -1.0);
+  }
+  fwFB(b, 'lampGold', 160, 0.24, 0.3, 0, 5.72, 31.4);
+
+  // —— 台基花木、修剪绿篱与庭院暖灯
+  for (const s of [-1, 1]) {
+    // 台基两侧花坛（靠前）
+    fwFB(b, 'hedge', 12, 0.75, 2.2, s * 24, P_Y, 19.4);
+    fwFB(b, 'hedge', 9, 0.7, 2.2, s * 39.5, P_Y, 19.4);
+    for (let i = 0; i < 5; i++) b.add(G.sph(0.38, 8, 6), i % 2 ? 'flowerRose' : 'flowerGold', T(s * (19.6 + i * 2.2), P_Y + 0.92, 19.4));
+    // 台基角部亮灯球树
+    fwTopiary(b, s * 39.8, P_Y, 18.3, 4.6, 1.35, true, s > 0 ? 31 : 47);
+    fwTopiary(b, s * 43.5, P_Y, 15.0, 3.8, 1.1, true, s > 0 ? 32 : 48);
+    // 滨湖步道两排行道树 + 灯球
+    for (let i = 0; i < 5; i++) {
+      const tx = s * (19 + i * 7.8);
+      fwRoundTree(b, tx, PROM, 26.4, 5.8, 2.05, 'hedgeLight', rnd);
+      for (let k = 0; k < 7; k++) {
+        const a = rnd() * TAU, rr = 2.35 * (0.35 + rnd() * 0.52);
+        b.add(G.sph(0.1, 5, 4), k % 3 ? 'lampGold' : 'lampWarmWhite', T(tx + Math.cos(a) * rr, PROM + 4.6 + rnd() * 1.9, 26.4 + Math.sin(a) * rr));
+      }
+    }
+  }
+  // 中央台阶两侧的球形修剪树
+  for (const s of [-1, 1]) { fwTopiary(b, s * 17.2, P_Y, 20.2, 3.4, 1.15, true, 61 + s); fwTopiary(b, s * 17.2, PROM, 28.2, 3.0, 1.0, true, 65 + s); }
+
+  // —— 贵阳城市天际线：宫后中央留空（避免高楼压住白宫轮廓），高楼分列两翼；航线两侧与远端另有城市灯火，穿云段不再只有空湖
+  const skyTowers = [];
+  const cityKeys = ['cityA', 'cityB', 'cityC'];
+  function addTower(x, z, w, d, h, key, twin) { skyTowers.push({ x, z, w, d, h, key: key || cityKeys[Math.floor(rnd() * 3)], twin: !!twin }); }
+  // 宫后两侧高楼（|x|≥70，离中心剪影留净空）
+  for (let i = 0; i < 24; i++) {
+    const side = i % 2 ? 1 : -1;
+    addTower(side * (72 + rnd() * 124), -246 - rnd() * 78, 12 + rnd() * 12, 10 + rnd() * 11, 66 + Math.pow(rnd(), 1.45) * 96);
+  }
+  // 宫后中央低矮楼群剪影（只露在白宫两翼之间，不抢屋顶钟楼）
+  for (let i = 0; i < 7; i++) {
+    addTower(-52 + rnd() * 104, -304 - rnd() * 56, 15 + rnd() * 9, 12 + rnd() * 8, 22 + rnd() * 20);
+  }
+  // 地标双子塔（右侧，呼应花果园双子塔）：蓝玻璃幕墙 + 金色竖向灯线 + 顶部灯冠
+  for (const [tx, tz, th, tw] of [[114, -292, 158, 15], [133, -294, 168, 16]]) addTower(tx, tz, tw, tw, th, 'cityGlass', true);
+  // 航线两侧湖岸高楼（距原点≥112、离航线>45，压轴镜头只在画面边缘当城市框景，不挡白宫）
+  for (const side of [-1, 1]) {
+    for (const z of [4, 28, 54, 82, 114, 148, 182, 216, 250, 284]) {
+      const base = z <= 90 ? 120 : z <= 180 ? 108 : 104;
+      const x = side * (base + rnd() * 30);
+      addTower(x, z + (rnd() - .5) * 11, 11 + rnd() * 10, 10 + rnd() * 9, 62 + Math.pow(rnd(), 1.3) * 88);
+    }
+  }
+  // 远端（终点 U 弯之后、z≥420）城市天际线：只出现在前 15.6s 穿云视野的远方，压轴镜头背对它不会入画
+  for (let i = 0; i < 26; i++) {
+    const x = -205 + i * 16.2 + (rnd() - .5) * 8;
+    addTower(x, 424 + rnd() * 128, 13 + rnd() * 12, 11 + rnd() * 10, 58 + Math.pow(rnd(), 1.45) * 112);
+  }
+  for (const t of skyTowers) {
+    fwFB(sb, t.key, t.w, t.h, t.d, t.x, 0, t.z);
+    if (t.h > 112) fwFB(sb, t.key, t.w * 0.68, t.h * 0.16, t.d * 0.68, t.x, t.h, t.z);
+    if (t.twin) {
+      // 竖向灯带 + 塔冠
+      fwFB(sb, 'lampGold', 0.55, t.h * 0.86, 0.55, t.x - t.w / 2 + 0.35, 8, t.z + t.d / 2 + 0.35);
+      fwFB(sb, 'lampGold', 0.55, t.h * 0.86, 0.55, t.x + t.w / 2 - 0.35, 8, t.z + t.d / 2 + 0.35);
+      fwFB(sb, 'lampWarmWhite', t.w * 0.82, 1.2, t.d * 0.82, t.x, t.h + 0.4, t.z);
+      fwFB(sb, 'cityGlass', t.w * 0.45, 8, t.d * 0.45, t.x, t.h + 1.4, t.z);
+      fwFB(sb, 'lampRed', 1.0, 1.0, 1.0, t.x, t.h + 9.4, t.z);
+    } else {
+      fwFB(sb, 'lampGold', t.w * 0.7, 0.6, 0.3, t.x, t.h + 0.4, t.z + t.d / 2 + 0.2);
+      if (rnd() > 0.45) fwFB(sb, 'lampRed', 0.8, 0.8, 0.8, t.x, t.h + 1.6, t.z);
+    }
+  }
+  // 零散的城市灯点（宫后与远端天际线层次）
+  for (let i = 0; i < 120; i++) {
+    const x = -210 + rnd() * 420, z = rnd() > .45 ? (-230 - rnd() * 95) : (424 + rnd() * 125), y = 3 + rnd() * 20;
+    sb.add(G.box(1.3, 1.3, 1.3), rnd() > .35 ? 'lampGold' : 'lampWarmWhite', T(x, y, z));
+  }
+
+  b.build(MATS, root, true);
+  sb.build(MATS, root, false);
+
+  // 暖色光雾与宫殿泛光（暖白主泛光 + 两翼冷白补光，保持白墙的“白”不偏橙）
+  const hazeMat = new THREE.SpriteMaterial({ map: softDotTex, color: 0xd9e4ff, transparent: true, opacity: 0.045, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+  const haze = new THREE.Sprite(hazeMat); haze.position.set(0, 46, -40); haze.scale.set(260, 105, 1); root.add(haze);
+  const cityHaze = new THREE.Sprite(new THREE.SpriteMaterial({ map: softDotTex, color: 0x4c6cb8, transparent: true, opacity: 0.055, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+  cityHaze.position.set(0, 58, -250); cityHaze.scale.set(520, 170, 1); root.add(cityHaze);
+  const farHaze = new THREE.Sprite(new THREE.SpriteMaterial({ map: softDotTex, color: 0x5a78c8, transparent: true, opacity: 0.07, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+  farHaze.position.set(0, 62, 455); farHaze.scale.set(560, 170, 1); root.add(farHaze);
+  fwPointLight(root, 0, 24, 48, 0xffeedd, 1080, 190);
+  fwPointLight(root, -38, 30, 38, 0xffe0bf, 760, 150);
+  fwPointLight(root, 38, 30, 38, 0xffe0bf, 760, 150);
+  fwPointLight(root, 0, 72, 18, 0xfff0dc, 640, 130);
+  fwPointLight(root, -66, 28, 36, 0xe6efff, 360, 140);
+  fwPointLight(root, 66, 28, 36, 0xe6efff, 360, 140);
+  fwPointLight(root, -30, 22, 18, 0xffd2a0, 420, 105);
+  fwPointLight(root, 30, 22, 18, 0xffd2a0, 420, 105);
+  fwPointLight(root, 0, 21, 80, 0xffeedd, 360, 120);
+
+  // 远景夜色山脊，让天际线不直接切断在水天交界
+  fwRidgeRing(620, 12, 62, 0x0a1124, 0x1a2440, 5.2, 2.4, -8, 0);
+  fwRidgeRing(780, 18, 82, 0x0e162e, 0x263457, 11.1, 2.0, -7, 0);
+  scene.fog.color.setHex(0x0a0c1c); scene.fog.density = 0.00108;
+  renderer.toneMappingExposure = 1.13;
+  return root;
+}
+
+/* =========================================================================
+   7.9.2 欧陆古堡：阿尔卑斯山麓的新天鹅堡式浅色石堡（岩崖 + 针叶林 + 雪峰）
+   ========================================================================= */
+function buildAlpineScene() {
+  const root = new THREE.Group(); root.name = 'scene_alpine'; scene.add(root);
+  const b = new GeoBatch();
+  const rnd = mulberry32(3341), Y0 = 34.2, CRAG_Y = 34.0;
+
+  // —— 岩崖与雪峰背景
+  const cragH = (x, z) => {
+    const rr = Math.hypot(x / 50, (z + 1) / 39);
+    const t = smoothstep(0.90, 1.36, rr);
+    let h = lerp(CRAG_Y, -10, Math.pow(t, 0.70));
+    if (rr < 0.90) h = CRAG_Y;
+    const n = fbm2(x * 0.11 + 4.2, z * 0.11 - 2.7, 4) - 0.5;
+    const mask = smoothstep(0.88, 1.02, rr) * (1 - smoothstep(1.30, 1.42, rr));
+    h += n * 12.0 * mask + Math.sin(h * 0.55 + x * 0.09) * 0.55 * mask;
+    return h;
+  };
+  {
+    const cg = new THREE.PlaneGeometry(152, 152, 116, 116); cg.rotateX(-Math.PI / 2);
+    const pos = cg.attributes.position, cols = [];
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i), h = cragH(x, z);
+      pos.setY(i, h);
+      const rr = Math.hypot(x / 50, (z + 1) / 39);
+      const n1 = fbm2(x * 0.18 + 7, z * 0.18 - 2, 3), n2 = vnoise(x * 0.62 + 3.3, z * 0.62);
+      let r, g, bl;
+      if (h > 30 && rr < 0.97) { r = 0.11 + 0.04 * n1; g = 0.165 + 0.05 * n1; bl = 0.10 + 0.03 * n2; }
+      else if (h > 9) { const v = 0.15 + 0.13 * n1 + 0.05 * n2; r = v * 1.06; g = v * 1.02; bl = v * 0.98; }
+      else { const v = 0.045 + 0.05 * n2; r = v * 0.9; g = v * 0.98; bl = v * 1.1; }
+      cols.push(r, g, bl);
+    }
+    cg.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    cg.computeVertexNormals();
+    const crag = new THREE.Mesh(cg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .97, metalness: .02 }));
+    crag.receiveShadow = true; crag.castShadow = true; root.add(crag);
+  }
+  // 三层雪峰剪影环（全部在 r>=420，位于航线与回望弧线之外）
+  fwRidgeRing(440, 16, 86, 0x0a1628, 0x35506f, 13.7, 3.1, -7, 0.84);
+  fwRidgeRing(590, 36, 168, 0x0c1930, 0x8fa7cd, 4.2, 2.5, -8, 0.52);
+  fwRidgeRing(780, 55, 225, 0x132241, 0xb5c7e4, 9.4, 2.0, -6, 0.42);
+
+  // —— 前院石台与朝向正面的高架石桥
+  fwFB(b, 'alpineDark', 58, 1.4, 22, 2, Y0 - 1.4, 10);
+  fwFB(b, 'alpineStone', 57, 0.22, 21, 2, Y0, 10);
+  // 桥面、桥墩、护栏
+  fwFB(b, 'alpineStone', 5.2, 0.85, 11.8, 19, Y0 - 0.85, 25.9);
+  for (const pz of [23.2, 26.4, 29.6]) {
+    const gh = Math.min(Y0 - 0.9, cragH(19, pz));
+    fwFB(b, 'alpineDark', 4.3, Math.max(1.0, Y0 - 0.9 - gh + 0.8), 1.55, 19, gh - 0.8, pz);
+  }
+  for (const s of [-1, 1]) {
+    fwFB(b, 'alpineStone', 0.46, 1.05, 11.8, 19 + s * 2.36, Y0, 25.9);
+    fwFB(b, 'whiteTrim', 0.62, 0.18, 11.9, 19 + s * 2.36, Y0 + 1.05, 25.9);
+    fwLampPost(b, 19 + s * 2.95, Y0 + 0.05, 21.2, 2.9, 0.36);
+  }
+
+  // —— 主殿（浅色石灰岩 + 深蓝灰陡坡大屋顶）
+  const MX = -5, MZ = -7;
+  fwFB(b, 'alpineStone', 34, 30, 18, MX, Y0, MZ);
+  fwFB(b, 'alpineDark', 34.35, 5.0, 18.35, MX, Y0, MZ);       // 底层粗石墙脚
+  for (const yy of [Y0 + 4.95, Y0 + 11.8, Y0 + 20.4]) fwFB(b, 'whiteTrim', 34.7, 0.34, 18.7, MX, yy, MZ);
+  fwFB(b, 'whiteTrim', 35.7, 0.9, 19.7, MX, Y0 + 29.2, MZ);    // 檐口
+  // 四角扶壁石柱
+  for (const cx of [MX - 16.7, MX + 16.7]) for (const cz of [MZ - 8.6, MZ + 8.6]) fwFB(b, 'whiteTrim', 1.05, 29.4, 1.05, cx, Y0, cz);
+  // 大屋顶（屋脊沿 x）
+  b.add(fwGableGeo(20.6, 13.2, 36.4), 'slateRoof', T(MX, Y0 + 30, MZ, 0, Math.PI / 2, 0));
+  b.add(G.box(34.5, 0.42, 0.42), 'goldBright', T(MX, Y0 + 43.05, MZ));
+  for (const ex of [MX - 18.1, MX + 18.1]) {
+    fwCyl(b, 'goldBright', 0.16, 0.36, 2.2, 6, ex, Y0 + 29.7, MZ);
+    b.add(G.sph(0.42, 8, 6), 'goldBright', T(ex, Y0 + 32.2, MZ));
+  }
+  // 正面五座哥特式老虎窗
+  for (const dx of [-12.4, -6.2, 0, 6.2, 12.4]) fwRoofDormer(b, MX + dx, Y0 + 32.2, 0.25, 1.95, 2.65, 'alpineStone', 'slateDark', 'winClassicSoft');
+  // 中央凸出的山墙前厅（三层高 + 金色尖顶）
+  fwFB(b, 'alpineStone', 9.2, 24, 2.2, MX, Y0, 3.0);
+  fwFB(b, 'whiteTrim', 9.9, 0.55, 2.8, MX, Y0 + 23.5, 3.0);
+  b.add(fwGableGeo(9.9, 7.6, 2.5), 'alpineStone', T(MX, Y0 + 24, 3.0));
+  const agS = Math.atan2(7.6, 4.95), agL = Math.hypot(4.95, 7.6);
+  for (const s of [-1, 1]) b.add(G.box(agL, 0.34, 0.4), 'slateDark', T(MX + s * 2.48, Y0 + 24 + 3.8, 4.3, 0, 0, s * -agS));
+  fwCyl(b, 'goldBright', 0.12, 0.28, 2.8, 6, MX, Y0 + 31.0, 3.0);
+  b.add(G.sph(0.42, 8, 6), 'goldBright', T(MX, Y0 + 34.0, 3.0));
+  fwWin(b, 'winClassicWarm', MX, Y0 + 7.4, 4.16, 2.75, 5.3);
+  fwWin(b, 'winClassicWarm', MX, Y0 + 16.1, 4.16, 2.6, 5.1);
+  fwWin(b, 'winClassicSoft', MX, Y0 + 22.4, 4.16, 2.25, 2.9);
+  // 正面窗阵（避让中央前厅）
+  for (let r = 0; r < 3; r++) {
+    const yc = Y0 + [7.4, 16.2, 24.9][r], hh = [5.0, 4.9, 4.2][r];
+    for (const c of [-14.4, -10.8, -7.2, 7.2, 10.8, 14.4]) {
+      fwWin(b, (r + (c > 0 ? 1 : 0)) % 3 === 0 ? 'winClassicWarm' : 'winClassicSoft', MX + c, yc, 2.07, 2.25, hh);
+    }
+  }
+  // 左侧 / 右侧 / 背面窗
+  for (let r = 0; r < 3; r++) {
+    const yc = Y0 + [7.4, 16.2, 24.9][r], hh = [4.9, 4.8, 4.1][r];
+    for (const zz of [-14.0, -10.5, -7.0, -3.5, 0.0]) fwWin(b, r === 1 ? 'winClassicSoft' : 'winClassicWarm', MX - 17.06, yc, zz, 2.1, hh, -Math.PI / 2);
+    for (const zz of [-14.0, -10.5, -7.2]) fwWin(b, 'winClassicSoft', MX + 17.06, yc, zz, 2.1, hh, Math.PI / 2);
+    for (let c = 0; c < 8; c++) fwWin(b, r === 2 ? 'winClassicSoft' : 'winClassicWarm', MX - 13.1 + c * 3.75, yc, MZ - 9.07, 2.1, hh, Math.PI);
+  }
+
+  // —— 右侧标志性细长圆塔（浅色石塔身 + 深色尖锥顶 + 金色塔尖）
+  const RX = 13.6, RZ = -3.0;
+  fwCyl(b, 'alpineDark', 4.95, 5.55, 8.0, 22, RX, Y0, RZ);
+  fwCyl(b, 'alpineStone', 4.05, 4.95, 58.0, 22, RX, Y0, RZ);
+  for (const yy of [Y0 + 8.0, Y0 + 21.0, Y0 + 34.0, Y0 + 46.5, Y0 + 55.2]) {
+    const rad = 4.95 - 0.90 * ((yy - Y0) / 58.0);
+    fwCyl(b, 'whiteTrim', rad + 0.28, rad + 0.32, 0.55, 22, RX, yy, RZ);
+  }
+  fwCyl(b, 'whiteTrim', 5.25, 4.25, 1.7, 22, RX, Y0 + 56.6, RZ); // 挑檐托座
+  b.add(G.cyl(5.85, 5.85, 0.32, 22), 'goldBright', T(RX, Y0 + 58.35, RZ));
+  b.add(G.cone(5.75, 28.5, 18), 'slateDark', T(RX, Y0 + 58.0 + 14.25, RZ));
+  fwCyl(b, 'goldBright', 0.09, 0.23, 2.5, 6, RX, Y0 + 85.9, RZ);
+  b.add(G.sph(0.58, 10, 8), 'goldBright', T(RX, Y0 + 88.7, RZ));
+  // 塔尖四角小尖塔
+  for (const ang of [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4]) {
+    const tx = RX + Math.cos(ang) * 4.85, tz = RZ + Math.sin(ang) * 4.85;
+    fwCyl(b, 'alpineStone', 0.62, 0.75, 4.4, 8, tx, Y0 + 57.2, tz);
+    b.add(G.cone(1.0, 3.6, 8), 'slateDark', T(tx, Y0 + 57.2 + 4.4 + 1.8, tz));
+    b.add(G.sph(0.24, 6, 5), 'goldBright', T(tx, Y0 + 57.2 + 8.3, tz));
+  }
+  // 塔身环绕窄拱窗
+  for (const yy of [9.5, 19.0, 29.0, 39.0, 48.5, 54.3]) {
+    const rad = 4.95 - 0.90 * (yy / 58.0) + 0.07;
+    for (const deg of [-78, -52, -26, 0, 26, 52, 78]) {
+      const a = deg * Math.PI / 180, wx = RX + Math.sin(a) * rad, wz = RZ + Math.cos(a) * rad;
+      fwWin(b, (deg === 0 || Math.abs(deg) === 52) ? 'winClassicWarm' : 'winClassicSoft', wx, Y0 + yy, wz, 1.25, yy > 53 ? 2.4 : 3.4, a);
+    }
+  }
+
+  // —— 左侧方塔（带挑出回廊、角楼与尖顶）
+  const TX = -23.5, TZ = -9;
+  fwFB(b, 'alpineDark', 11.3, 5.0, 11.3, TX, Y0, TZ);
+  fwFB(b, 'alpineStone', 11, 38, 11, TX, Y0, TZ);
+  fwFB(b, 'whiteTrim', 12.3, 1.1, 12.3, TX, Y0 + 37.3, TZ);
+  fwFB(b, 'alpineStone', 9.2, 10.5, 9.2, TX, Y0 + 38.5, TZ);
+  fwFB(b, 'whiteTrim', 10.4, 0.85, 10.4, TX, Y0 + 48.9, TZ);
+  b.add(fwFrustumGeo(11.4, 11.4, 0.9, 0.9, 17.0), 'slateRoof', T(TX, Y0 + 49.7, TZ));
+  fwCyl(b, 'goldBright', 0.10, 0.24, 2.3, 6, TX, Y0 + 66.5, TZ);
+  b.add(G.sph(0.48, 9, 7), 'goldBright', T(TX, Y0 + 69.0, TZ));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const bx = TX + sx * 5.05, bz = TZ + sz * 5.05;
+    fwCyl(b, 'alpineStone', 1.3, 1.45, 3.6, 10, bx, Y0 + 45.2, bz);
+    b.add(G.cone(1.75, 4.4, 10), 'slateDark', T(bx, Y0 + 45.2 + 3.6 + 2.2, bz));
+    b.add(G.sph(0.26, 6, 5), 'goldBright', T(bx, Y0 + 53.6, bz));
+  }
+  for (const yy of [8.6, 16.0, 23.4, 30.8, 40.8]) {
+    for (const dx of [-2.65, 2.65]) fwWin(b, 'winClassicSoft', TX + dx, Y0 + yy, TZ + 5.56, 1.5, 3.2);
+    for (const dz of [-2.4, 2.0]) fwWin(b, 'winClassicWarm', TX + 5.56, Y0 + yy, TZ + dz, 1.4, 3.1, Math.PI / 2);
+  }
+  fwWin(b, 'winClassicWarm', TX, Y0 + 43.8, TZ + 4.66, 1.5, 3.4);
+  fwWin(b, 'winClassicWarm', TX, Y0 + 43.8, TZ - 4.66, 1.5, 3.4, Math.PI);
+
+  // —— 左翼副殿（低一些的坡顶侧翼）
+  const AX = -34.5, AZ = -4;
+  fwFB(b, 'alpineDark', 15.3, 4.4, 14.3, AX, Y0, AZ);
+  fwFB(b, 'alpineStone', 15, 17, 14, AX, Y0, AZ);
+  fwFB(b, 'whiteTrim', 15.8, 0.6, 14.8, AX, Y0 + 16.5, AZ);
+  b.add(fwGableGeo(15.8, 8.2, 16.0), 'slateRoof', T(AX, Y0 + 17.0, AZ, 0, Math.PI / 2, 0));
+  b.add(G.box(14.8, 0.3, 0.3), 'goldBright', T(AX, Y0 + 25.2, AZ));
+  fwCyl(b, 'goldBright', 0.09, 0.22, 2.0, 6, AX - 7.8, Y0 + 24.8, AZ);
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 3; c++) {
+    fwWin(b, (r + c) % 2 ? 'winClassicSoft' : 'winClassicWarm', AX - 4.4 + c * 4.4, Y0 + (r ? 13.2 : 6.6), AZ + 7.06, 1.95, r ? 4.1 : 4.3);
+  }
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) {
+    fwWin(b, 'winClassicSoft', AX - 7.56, Y0 + (r ? 13.2 : 6.6), AZ - 2.9 + c * 5.2, 1.9, r ? 4.0 : 4.2, -Math.PI / 2);
+  }
+
+  // —— 前院门楼（双圆角塔 + 拱门）与雉堞围墙
+  fwFB(b, 'roseStone', 14.3, 6.0, 10.3, 19, Y0, 15);
+  fwFB(b, 'alpineStone', 14, 13.0, 10, 19, Y0, 15);
+  fwFB(b, 'whiteTrim', 15.0, 0.75, 11.0, 19, Y0 + 12.6, 15);
+  fwFB(b, 'alpineStone', 14.5, 1.0, 10.5, 19, Y0 + 13.3, 15);
+  fwCrenels(b, 'alpineStone', 12.2, 20.2, 25.8, 20.2, Y0 + 14.3, 0.95, 1.1, 0.75);
+  fwCrenels(b, 'alpineStone', 12.2, 9.8, 25.8, 9.8, Y0 + 14.3, 0.95, 1.1, 0.75);
+  // 拱门与石框
+  fwWin(b, 'winClassicWarm', 19, Y0 + 4.15, 20.08, 5.2, 7.8);
+  for (const s of [-1, 1]) {
+    fwFB(b, 'whiteTrim', 1.05, 8.6, 0.55, 19 + s * 3.2, Y0, 20.03);
+    fwFB(b, 'whiteTrim', 1.15, 0.55, 0.65, 19 + s * 3.2, Y0 + 8.6, 20.03);
+  }
+  fwFB(b, 'whiteTrim', 8.1, 0.85, 0.75, 19, Y0 + 8.95, 20.03);
+  fwFB(b, 'goldBright', 9.5, 0.30, 0.85, 19, Y0 + 12.2, 20.04);
+  fwFB(b, 'lampWarmWhite', 3.6, 0.32, 0.2, 19, Y0 + 0.12, 20.22);
+  // 门楼两侧圆塔
+  for (const s of [-1, 1]) {
+    const tx = 19 + s * 7.55, tz = 16.5;
+    fwCyl(b, 'alpineStone', 2.2, 2.55, 5.2, 14, tx, Y0, tz);
+    fwCyl(b, 'whiteTrim', 2.25, 2.35, 13.5, 14, tx, Y0 + 5.2, tz);
+    fwCyl(b, 'whiteTrim', 2.8, 2.25, 1.0, 14, tx, Y0 + 18.2, tz);
+    b.add(G.cone(2.95, 7.8, 14), 'slateRoof', T(tx, Y0 + 19.2 + 3.9, tz));
+    b.add(G.sph(0.34, 7, 6), 'goldBright', T(tx, Y0 + 27.4, tz));
+    for (const yy of [Y0 + 9.0, Y0 + 14.2]) {
+      fwWin(b, 'winClassicSoft', tx, yy, tz + 2.28, 0.95, 2.6);
+      fwWin(b, 'winClassicSoft', tx, yy, tz - 2.28, 0.95, 2.6, Math.PI);
+    }
+  }
+  // 门楼与前院矮墙
+  fwFB(b, 'alpineDark', 32, 1.4, 1.35, -4.0, Y0, 21.0);
+  fwFB(b, 'alpineStone', 32, 4.4, 1.3, -4.0, Y0, 21.0);
+  fwFB(b, 'whiteTrim', 32.4, 0.35, 1.55, -4.0, Y0 + 4.4, 21.0);
+  fwCrenels(b, 'alpineStone', -19.6, 21.0, 11.4, 21.0, Y0 + 4.75, 0.9, 1.1, 0.85);
+  fwFB(b, 'alpineDark', 1.4, 1.2, 16.0, -19.9, Y0, 13.0);
+  fwFB(b, 'alpineStone', 1.3, 3.8, 16.0, -19.9, Y0, 13.0);
+  fwCrenels(b, 'alpineStone', -19.9, 5.2, -19.9, 20.8, Y0 + 3.8, 0.9, 0.95, 0.8);
+  fwFB(b, 'alpineStone', 6.0, 4.2, 1.3, 30.2, Y0, 20.2);
+  fwCrenels(b, 'alpineStone', 27.3, 20.2, 33.2, 20.2, Y0 + 4.2, 0.9, 1.0, 0.8);
+  // 前院灯柱
+  for (const [lx, lz] of [[6.5, 7.2], [9.0, 17.3], [29.5, 13.0]]) fwLampPost(b, lx, Y0, lz, 3.1, 0.36);
+
+  // —— 岩坡与平台边缘的针叶林（云杉为主，少量混交）
+  for (let i = 0; i < 260; i++) {
+    const x = -64 + rnd() * 128, z = -64 + rnd() * 128;
+    if (Math.abs(x) < 42.5 && z > -22 && z < 23.5) continue;     // 宫殿 + 前院
+    if (Math.abs(x - 19) < 5.5 && z > -2 && z < 34) continue;    // 高架桥走廊
+    if (Math.hypot(x + 34.5, z + 4) < 11) continue;
+    const h = cragH(x, z);
+    if (h < 1.6) continue;
+    const s = 0.72 + rnd() * 0.55, hh = (6.5 + rnd() * 5.5) * (0.85 + 0.2 * clamp((34 - h) / 30, 0, 1));
+    fwPine(b, x, h - 0.15, z, hh, s);
+  }
+
+  // —— 湖中岩石小岛 / 针叶林岬 / 小木屋村：航线两侧与前方湖心，让穿云段与压轴都有阿尔卑斯湖景层次
+  function alpineIslet(x, z, R, rockH, withChalet, withLamp) {
+    fwCyl(b, 'alpineDark', R * 0.70, R, rockH + 1.6, 18, x, -1.5, z);
+    fwCyl(b, 'pineMid', R * 0.675, R * 0.70, 0.65, 18, x, rockH - 0.05, z);
+    fwCyl(b, 'alpineStone', R * 0.30, R * 0.42, 0.55, 14, x + R * .18, rockH - 0.05, z - R * .12);
+    const topY = rockH + 0.55;
+    const np = 8 + Math.floor(rnd() * 5);
+    for (let k = 0; k < np; k++) {
+      const a = rnd() * TAU, rr = R * 0.56 * Math.sqrt(rnd());
+      fwPine(b, x + Math.cos(a) * rr, topY - 0.15, z + Math.sin(a) * rr, 8.2 + rnd() * 6.4, 0.8 + rnd() * 0.42);
+    }
+    if (withChalet) {
+      // 面向湖心的小木屋（暖窗 + 深色坡顶 + 金色脊饰）
+      const dir = x >= 0 ? -1 : 1, hx = x + dir * R * 0.16, hz = z + R * 0.08, hb = topY - 0.25;
+      fwFB(b, 'alpineStone', 8.2, 4.6, 6.0, hx, hb, hz);
+      fwFB(b, 'alpineDark', 8.5, 1.25, 6.3, hx, hb, hz);
+      b.add(fwGableGeo(9.1, 3.4, 6.8), 'slateRoof', T(hx, hb + 4.6, hz));
+      fwFB(b, 'goldBright', 0.24, 0.24, 6.9, hx, hb + 7.85, hz);
+      const fx = hx + dir * 4.14;
+      fwWin(b, 'winClassicWarm', fx, hb + 2.4, hz - 1.65, 1.3, 2.1, dir * Math.PI / 2);
+      fwWin(b, 'winClassicWarm', fx, hb + 2.4, hz + 1.65, 1.3, 2.1, dir * Math.PI / 2);
+      fwFB(b, 'lampWarmWhite', 0.16, 0.2, 1.4, fx + dir * 0.05, hb + 4.25, hz);
+    }
+    if (withLamp) fwLampPost(b, x + (x >= 0 ? -1 : 1) * R * 0.66, topY - 0.2, z + R * 0.34, 3.4, 0.4);
+    // 岛岸碎岩与暖灯点
+    for (let k = 0; k < 7; k++) {
+      const a = rnd() * TAU;
+      b.add(G.sph(0.55 + rnd() * 0.5, 7, 5), 'lampGold', T(x + Math.cos(a) * R * 0.86, 0.9 + rnd() * 1.5, z + Math.sin(a) * R * 0.86));
+    }
+  }
+  const isleDefs = [[34, 20, 5.0, 1], [102, 17, 4.6, 0], [170, 21, 5.6, 1], [240, 18, 4.8, 0], [304, 17, 4.4, 1]];
+  for (const s of [-1, 1]) {
+    for (const [z0, R0, RH, ch] of isleDefs) {
+      alpineIslet(s * (134 + R0 * 0.25 + rnd() * 8), z0 + (rnd() - .5) * 12, R0 + rnd() * 2.5, RH, !!ch, s > 0);
+    }
+  }
+  // 前方远端湖心双岛（穿云阶段正前方远景；U 弯后压轴镜头背对它）
+  alpineIslet(-64, 398, 27, 6.6, true, true);
+  alpineIslet(70, 428, 31, 7.4, true, true);
+
+  b.build(MATS, root, true);
+
+  // 月光之外：正立面、圆塔、门楼与桥头的暖色泛光
+  fwPointLight(root, -2, 44, 36, 0xffd4a4, 1700, 170);
+  fwPointLight(root, 13, 60, 26, 0xffcb93, 1450, 160);
+  fwPointLight(root, -20, 46, 20, 0xffc688, 950, 125);
+  fwPointLight(root, 19, 40, 30, 0xffbb7a, 1000, 120);
+  fwPointLight(root, 18, 38, 46, 0xffb46e, 620, 110);
+  scene.fog.color.setHex(0x091120); scene.fog.density = 0.00116;
+  renderer.toneMappingExposure = 1.14;
+  return root;
+}
+
+/* =========================================================================
+   7.9.3 法式庄园：凡尔赛 / 维孔特风格的蜂蜜色古典府邸 + 刺绣花坛 + 喷泉 + 修剪树阵
+   ========================================================================= */
+function buildManorScene() {
+  const root = new THREE.Group(); root.name = 'scene_manor'; scene.add(root);
+  const b = new GeoBatch();
+  const rnd = mulberry32(8842), GY = 5.4, CY = 6.5;
+
+  // —— 湖心草坪台地（规则法式园林铺在平坦台面上，外围自然缓坡入水）
+  {
+    const pg = new THREE.PlaneGeometry(134, 126, 108, 100); pg.rotateX(-Math.PI / 2);
+    const pos = pg.attributes.position, cols = [];
+    const gh = (x, z) => {
+      const rr = Math.hypot(x / 53, (z - 4) / 47);
+      const t = smoothstep(0.93, 1.33, rr);
+      let h = lerp(GY, -9, Math.pow(t, 0.72));
+      if (rr < 0.93) h = GY;
+      const n = fbm2(x * 0.11 + 3.7, z * 0.11 - 1.4, 3) - 0.5;
+      h += n * 2.4 * smoothstep(0.93, 1.08, rr) * (1 - smoothstep(1.26, 1.38, rr));
+      return h;
+    };
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i), h = gh(x, z), rr = Math.hypot(x / 53, (z - 4) / 47);
+      pos.setY(i, h);
+      const n = fbm2(x * 0.2 + 2, z * 0.2, 3), n2 = vnoise(x * 0.7, z * 0.7);
+      let r, g, bl;
+      if (rr < 0.95) { r = 0.085 + 0.025 * n; g = 0.155 + 0.04 * n; bl = 0.095 + 0.02 * n2; }
+      else if (h > 0.8) { const v = 0.075 + 0.07 * n + 0.04 * n2; r = v * 1.05; g = v * 1.02; bl = v * .9; }
+      else { const v = 0.035 + 0.04 * n2; r = v * .85; g = v * .98; bl = v * 1.12; }
+      cols.push(r, g, bl);
+    }
+    pg.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    pg.computeVertexNormals();
+    const lawnMesh = new THREE.Mesh(pg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .98, metalness: 0 }));
+    lawnMesh.receiveShadow = true; root.add(lawnMesh);
+  }
+  fwRidgeRing(410, 14, 44, 0x09131c, 0x1a2a30, 17.9, 3.4, -6, 0);
+  fwRidgeRing(580, 24, 86, 0x0d1828, 0x263a4a, 7.7, 2.6, -7, 0);
+  fwRidgeRing(760, 34, 120, 0x111e34, 0x344a62, 12.3, 2.1, -6, 0);
+
+  // —— 府邸石台、正面大台阶与前露台栏杆
+  fwFB(b, 'honeyStone', 82, 1.1, 28, 0, GY, -7);           // 顶部 CY=6.5
+  fwFB(b, 'whiteTrim', 83, 0.22, 29, 0, CY - 0.05, -7);
+  for (let i = 0; i < 5; i++) {
+    const top = CY - (i + 1) * 0.22, z = 7.15 + i * 0.45;
+    fwFB(b, i % 2 ? 'whiteTrim' : 'marble', 14, Math.max(0.18, top - GY + 0.15), 0.52, 0, GY - 0.12, z);
+  }
+  for (const s of [-1, 1]) {
+    fwFB(b, 'whiteTrim', 0.9, 1.5, 2.6, s * 7.5, GY, 8.15);
+    b.add(G.sph(0.55, 10, 8), 'goldBright', T(s * 7.5, GY + 1.85, 8.8));
+    fwLampPost(b, s * 7.5, CY, 7.25, 2.7, 0.38);
+  }
+  fwBalustrade(b, 'whiteTrim', -40.5, 7.15, -7.6, 7.15, CY, 1.35, 0.95);
+  fwBalustrade(b, 'whiteTrim', 7.6, 7.15, 40.5, 7.15, CY, 1.35, 0.95);
+  fwBalustrade(b, 'whiteTrim', -40.6, -20.5, -40.6, 7.15, CY, 1.25, 1.05);
+  fwBalustrade(b, 'whiteTrim', 40.6, -20.5, 40.6, 7.15, CY, 1.25, 1.05);
+
+  // —— 三部分府邸：中央主殿 + 左右侧翼 + 两端端亭
+  // 侧翼
+  for (const s of [-1, 1]) {
+    const wx = s * 19.5, wz = -8;
+    fwFB(b, 'ivoryStone', 17, 16.5, 16, wx, CY, wz);
+    fwFB(b, 'honeyStone', 17.2, 4.8, 16.2, wx, CY, wz);
+    fwFB(b, 'whiteTrim', 18.0, 0.55, 17.0, wx, CY + 8.35, wz);
+    fwFB(b, 'whiteTrim', 18.4, 0.75, 17.4, wx, CY + 16.05, wz);
+    // 孟莎屋顶
+    fwMansard(b, 'slateRoof', 18.8, 17.8, 11.4, 10.4, 7.0, wx, CY + 16.5, wz);
+    fwPerimeter(b, 'lampGold', wx, wz, 18.9, 17.9, CY + 16.6, 0.17);
+    fwPerimeter(b, 'lampGold', wx, wz, 11.6, 10.6, CY + 23.4, 0.14);
+    // 屋顶老虎窗 3 个
+    for (const dx of [-5.0, 0, 5.0]) fwRoofDormer(b, wx + dx, CY + 18.2, -0.75, 1.85, 2.55, 'ivoryStone', 'slateDark', 'winClassicWarm');
+    // 立面窗：底层大拱窗 + 二层矩形高窗
+    for (const dx of [-5.0, 0, 5.0]) {
+      fwWin(b, 'winClassicWarm', wx + dx, CY + 5.25, 0.07, 2.65, 5.2);
+      fwWin(b, 'winClassicRect', wx + dx, CY + 12.1, 0.07, 2.35, 4.4);
+    }
+    // 壁柱
+    for (const dx of [-7.4, -2.5, 2.5, 7.4]) fwFB(b, 'whiteTrim', 0.8, 15.8, 0.5, wx + dx, CY, 0.12);
+    // 外侧端面窗
+    fwFB(b, 'whiteTrim', 0.55, 16.3, 18.0, s * 40.15, CY, -7);   // 端亭外角壁柱
+  }
+  // 端亭（左右两端）
+  for (const s of [-1, 1]) {
+    const px = s * 33.5, pz = -7;
+    fwFB(b, 'ivoryStone', 13, 19.5, 20, px, CY, pz);
+    fwFB(b, 'honeyStone', 13.2, 5.2, 20.2, px, CY, pz);
+    for (const dx of [-5.7, 5.7]) for (const dz of [-9.2, 9.2]) fwFB(b, 'whiteTrim', 0.95, 19.2, 0.95, px + dx, CY, pz + dz);
+    fwFB(b, 'whiteTrim', 14.1, 0.7, 21.1, px, CY + 9.6, pz);
+    fwFB(b, 'whiteTrim', 14.4, 0.85, 21.4, px, CY + 19.05, pz);
+    fwMansard(b, 'slateRoof', 14.8, 21.8, 8.8, 14.8, 8.4, px, CY + 19.5, pz);
+    fwPerimeter(b, 'lampGold', px, pz, 14.9, 21.9, CY + 19.6, 0.18);
+    fwPerimeter(b, 'lampGold', px, pz, 9.0, 15.0, CY + 27.8, 0.15);
+    for (const dx of [-3.8, 0, 3.8]) fwRoofDormer(b, px + dx, CY + 21.2, 2.65, 2.05, 2.8, 'ivoryStone', 'slateDark', 'winClassicWarm');
+    // 正面窗：底层拱窗 + 二层高窗，顶部椭圆牛眼窗
+    for (const dx of [-3.8, 0, 3.8]) {
+      fwWin(b, 'winClassicWarm', px + dx, CY + 5.3, 3.07, 2.6, 5.4);
+      fwWin(b, 'winClassicRect', px + dx, CY + 13.3, 3.07, 2.35, 4.7);
+    }
+    // 端亭外侧窗
+    for (const dz of [-6.4, -1.8, 2.8]) {
+      fwWin(b, 'winClassicWarm', s * 40.07, CY + 5.3, pz + dz, 2.35, 5.1, s * Math.PI / 2);
+      fwWin(b, 'winClassicRect', s * 40.07, CY + 13.3, pz + dz, 2.2, 4.5, s * Math.PI / 2);
+    }
+    // 屋顶金饰尖顶（两端亭正面两角）
+    for (const dx of [-5.2, 5.2]) {
+      fwCyl(b, 'goldBright', 0.14, 0.35, 1.9, 8, px + dx, CY + 27.8, pz + 6.5);
+      b.add(G.sph(0.34, 8, 6), 'goldBright', T(px + dx, CY + 29.9, pz + 6.5));
+    }
+  }
+  // 中央主殿
+  const MX = 0, MZ = -8;
+  fwFB(b, 'ivoryStone', 22, 22, 20, MX, CY, MZ);
+  fwFB(b, 'honeyStone', 22.2, 5.2, 20.2, MX, CY, MZ);
+  fwFB(b, 'whiteTrim', 22.8, 0.55, 20.8, MX, CY + 10.8, MZ);
+  fwFB(b, 'whiteTrim', 23.2, 0.85, 21.2, MX, CY + 21.45, MZ);
+  // 主殿两侧窗（避开中央前厅）
+  for (let r = 0; r < 3; r++) {
+    const yc = CY + [5.25, 12.4, 18.6][r], hh = [5.2, 4.7, 3.4][r];
+    for (const dx of [-9.15, -6.35, 6.35, 9.15]) fwWin(b, r === 2 ? 'winClassicRect' : (r === 0 ? 'winClassicWarm' : 'winClassicRect'), MX + dx, yc, 2.08, 2.0, hh);
+  }
+  // 主殿侧面 / 背面窗
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 3; c++) {
+    fwWin(b, r ? 'winClassicRect' : 'winClassicWarm', 11.07, CY + (r ? 12.8 : 5.3), MZ - 5.5 + c * 5.2, 2.25, r ? 4.5 : 5.0, Math.PI / 2);
+    fwWin(b, r ? 'winClassicRect' : 'winClassicWarm', -11.07, CY + (r ? 12.8 : 5.3), MZ - 5.5 + c * 5.2, 2.25, r ? 4.5 : 5.0, -Math.PI / 2);
+  }
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 7; c++) {
+    fwWin(b, r ? 'winClassicRect' : 'winClassicWarm', -9 + c * 3.0, CY + (r ? 12.8 : 5.3), MZ - 10.07, 2.1, r ? 4.4 : 4.9, Math.PI);
+  }
+  // 中央前厅（凸出 3m，带双壁柱、阳台、山花）
+  fwFB(b, 'ivoryStone', 9.2, 23.2, 3.0, 0, CY, 3.5);
+  for (const dx of [-4.35, -1.9, 1.9, 4.35]) fwFB(b, 'whiteTrim', 0.72, 22.4, 0.5, dx, CY, 5.06);
+  fwFB(b, 'whiteTrim', 9.9, 0.75, 3.6, 0, CY + 22.7, 3.5);
+  fwWin(b, 'winClassicWarm', 0, CY + 5.7, 5.08, 2.9, 8.6);
+  fwWin(b, 'winClassicWarm', 0, CY + 15.8, 5.08, 2.35, 4.9);
+  // 阳台
+  fwFB(b, 'whiteTrim', 6.3, 0.38, 1.65, 0, CY + 20.7, 5.82);
+  fwBalustrade(b, 'whiteTrim', -3.0, 6.55, 3.0, 6.55, CY + 21.05, 1.05, 0.42, 0.24);
+  fwBalustrade(b, 'whiteTrim', -3.02, 5.1, -3.02, 6.55, CY + 21.05, 1.05, 0.45, 0.24);
+  fwBalustrade(b, 'whiteTrim', 3.02, 5.1, 3.02, 6.55, CY + 21.05, 1.05, 0.45, 0.24);
+  // 山花
+  b.add(fwGableGeo(9.9, 3.8, 2.8), 'whiteTrim', T(0, CY + 23.2, 3.9));
+  const pmS = Math.atan2(3.8, 4.95), pmL = Math.hypot(4.95, 3.8);
+  for (const s of [-1, 1]) {
+    b.add(G.box(pmL, 0.22, 0.22), 'lampGold', T(s * 2.48, CY + 23.2 + 1.9, 5.42, 0, 0, s * -pmS));
+    fwFB(b, 'whiteTrim', 0.75, 3.2, 0.85, s * 4.55, CY + 23.2, 4.1);
+    b.add(G.sph(0.38, 8, 6), 'goldBright', T(s * 4.55, CY + 26.8, 4.1));
+  }
+  fwCyl(b, 'goldBright', 0.12, 0.32, 2.6, 8, 0, CY + 26.8, 3.9);
+  b.add(G.sph(0.45, 9, 7), 'goldBright', T(0, CY + 29.6, 3.9));
+  // 主殿大孟莎屋顶 + 中央穹顶灯亭
+  fwMansard(b, 'slateRoof', 23.8, 21.8, 13.6, 12.2, 9.2, 0, CY + 22.0, MZ);
+  fwPerimeter(b, 'lampGold', 0, MZ, 23.9, 21.9, CY + 22.1, 0.18);
+  fwPerimeter(b, 'lampGold', 0, MZ, 13.8, 12.4, CY + 31.1, 0.15);
+  for (const dx of [-7.6, -3.0, 3.0, 7.6]) fwRoofDormer(b, dx, CY + 24.2, 0.7, 2.15, 2.95, 'ivoryStone', 'slateDark', 'winClassicWarm');
+  // 穹顶基座、穹顶、灯亭与金顶
+  fwFB(b, 'whiteStone', 9.4, 2.8, 9.4, 0, CY + 31.2, MZ);
+  fwFB(b, 'whiteTrim', 10.2, 0.45, 10.2, 0, CY + 33.8, MZ);
+  for (const [dx, dz, ry] of [[0, MZ + 4.76, 0], [0, MZ - 4.76, Math.PI], [4.76, MZ, Math.PI / 2], [-4.76, MZ, -Math.PI / 2]]) {
+    fwWin(b, 'winClassicWarm', dx, CY + 32.55, dz, 2.9, 1.65, ry);
+  }
+  const domePts = [[4.35, 0], [4.2, 0.8], [3.7, 1.9], [2.9, 3.1], [1.9, 4.2], [0.95, 4.9], [0.35, 5.3]];
+  b.add(lathe(domePts, 26), 'slateDark', T(0, CY + 34.2, MZ));
+  b.add(G.torusX(4.35, 0.16, 6, 30), 'goldBright', T(0, CY + 34.22, MZ));
+  fwCyl(b, 'whiteStone', 1.05, 1.25, 2.4, 12, 0, CY + 39.4, MZ);
+  for (const [dx, dz, ry] of [[0, MZ + 1.27, 0], [0, MZ - 1.27, Math.PI], [1.27, MZ, Math.PI / 2], [-1.27, MZ, -Math.PI / 2]]) fwWin(b, 'winClassicWarm', dx, CY + 40.6, dz, 1.25, 1.55, ry);
+  fwCyl(b, 'whiteTrim', 1.42, 1.25, 0.34, 12, 0, CY + 41.75, MZ);
+  b.add(G.cone(1.5, 2.15, 12), 'slateDark', T(0, CY + 43.0, MZ));
+  fwCyl(b, 'goldBright', 0.07, 0.17, 1.9, 6, 0, CY + 43.9, MZ);
+  b.add(G.sph(0.36, 9, 7), 'goldBright', T(0, CY + 46.0, MZ));
+
+  // —— 规则式刺绣花坛（Parterre de broderie）
+  // 中央碎石步道 + 圆形喷泉广场
+  fwFB(b, 'gravel', 5.4, 0.12, 22.2, 0, GY + 0.04, 20.6);
+  b.add(G.circle(8.2, 48), 'gravel', T(0, GY + 0.12, 20.3, -Math.PI / 2, 0, 0));
+  // 两侧支路
+  for (const s of [-1, 1]) {
+    fwFB(b, 'gravel', 26.0, 0.1, 1.7, s * 21.0, GY + 0.05, 20.3);
+  }
+  // 花坛台面 + 绿篱纹样
+  const PB = GY + 0.13;
+  for (const s of [-1, 1]) {
+    // 微微抬起的草坪花坛
+    fwFB(b, 'lawn', 23.8, 0.12, 19.0, s * 21.0, GY, 20.2);
+    // 外圈绿篱
+    fwHedgeSeg(b, 'hedge', s * 10.0, 11.0, s * 32.0, 11.0, PB, 0.85, 0.62);
+    fwHedgeSeg(b, 'hedge', s * 10.0, 29.4, s * 32.0, 29.4, PB, 0.85, 0.62);
+    fwHedgeSeg(b, 'hedge', s * 10.0, 11.0, s * 10.0, 29.4, PB, 0.85, 0.62);
+    fwHedgeSeg(b, 'hedge', s * 32.0, 11.0, s * 32.0, 29.4, PB, 0.85, 0.62);
+    // 四个角部圆环 + 中央椭圆环
+    const C0 = s * 21.0;
+    fwHedgeArc(b, 'hedgeLight', C0, 20.2, 5.1, 4.25, 0, TAU, PB, 0.8, 0.56, 24);
+    b.add(G.sph(1, 12, 8), 'flowerLilac', T(C0, PB + 0.25, 20.2, 0, 0, 0, 3.15, 0.48, 2.45));
+    b.add(G.sph(1, 10, 6), 'flowerRose', T(C0, PB + 0.5, 20.2, 0, 0, 0, 1.55, 0.32, 1.25));
+    const rings = [[15.0, 15.3, 'flowerGold'], [27.0, 15.3, 'flowerRose'], [15.0, 25.1, 'flowerLilac'], [27.0, 25.1, 'flowerGold']];
+    for (const [rx, rz, fk] of rings) {
+      fwHedgeArc(b, 'hedge', s * rx, rz, 2.55, 2.15, 0, TAU, PB, 0.74, 0.5, 16);
+      b.add(G.sph(1, 10, 6), fk, T(s * rx, PB + 0.24, rz, 0, 0, 0, 1.62, 0.38, 1.34));
+      b.add(G.sph(0.26, 7, 5), 'flowerGold', T(s * rx, PB + 0.55, rz));
+    }
+    // 对角叶饰短篱（连接四角圆环到中央椭圆）
+    for (const [a, bl] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      fwHedgeSeg(b, 'hedgeLight', s * (21 + a * 3.6), 20.2 + bl * 3.1, s * (21 + a * 7.3), 20.2 + bl * 6.2, PB, 0.7, 0.45);
+    }
+    // 花坛四角修剪圆锥树
+    for (const [tx, tz] of [[11.8, 12.8], [30.2, 12.8], [11.8, 27.6], [30.2, 27.6]]) fwTopiary(b, s * tx, PB, tz, 2.35, 0.85, false, 200 + Math.round(tx + tz));
+    // 中央步道两侧矮绿篱与小圆球
+    for (const [hz1, hz2] of [[10.0, 12.6], [28.0, 30.6]]) fwHedgeSeg(b, 'hedge', s * 3.55, hz1, s * 3.55, hz2, GY + 0.1, 0.65, 0.48);
+  }
+  // —— 中央喷泉
+  const FX = 0, FZ = 20.3;
+  fwCyl(b, 'whiteTrim', 4.55, 4.75, 0.85, 36, FX, GY + 0.15, FZ);
+  b.add(G.circle(4.25, 40), 'basinWater', T(FX, GY + 1.03, FZ, -Math.PI / 2, 0, 0));
+  b.add(G.torusX(4.42, 0.3, 8, 36), 'whiteTrim', T(FX, GY + 1.05, FZ));
+  fwCyl(b, 'whiteTrim', 0.9, 1.55, 1.9, 14, FX, GY + 0.85, FZ);
+  fwCyl(b, 'whiteTrim', 1.8, 2.55, 0.48, 22, FX, GY + 2.65, FZ);      // 下层水盘
+  b.add(G.torusX(2.42, 0.16, 6, 26), 'goldBright', T(FX, GY + 3.1, FZ));
+  fwCyl(b, 'whiteTrim', 0.44, 0.62, 1.75, 10, FX, GY + 3.05, FZ);
+  fwCyl(b, 'whiteTrim', 0.95, 1.4, 0.36, 18, FX, GY + 4.75, FZ);      // 上层水盘
+  b.add(G.torusX(1.30, 0.12, 6, 22), 'goldBright', T(FX, GY + 5.1, FZ));
+  fwCyl(b, 'whiteTrim', 0.26, 0.4, 0.95, 10, FX, GY + 5.05, FZ);
+  b.add(G.sph(0.42, 10, 8), 'goldBright', T(FX, GY + 6.15, FZ));
+  // 静态水柱与四周细水柱（叠加发光，远看像喷泉在月光里发亮）
+  b.add(G.cyl(0.09, 0.34, 3.9, 8), 'fountainSpray', T(FX, GY + 7.6, FZ));
+  for (let i = 0; i < 10; i++) {
+    const a = i / 10 * TAU, rr = 2.85;
+    b.add(G.cyl(0.05, 0.12, 1.75, 6), 'fountainSpray', T(FX + Math.cos(a) * rr, GY + 1.8, FZ + Math.sin(a) * rr));
+  }
+  // 喷泉四角灯柱与花坛角灯
+  for (const [lx, lz] of [[-6.8, 13.1], [6.8, 13.1], [-6.8, 27.5], [6.8, 27.5], [-9.2, 20.3], [9.2, 20.3], [-35.2, 31.0], [35.2, 31.0]]) fwLampPost(b, lx, GY + 0.05, lz, 3.15, 0.38);
+
+  // —— 前缘石栏杆与花坛界桩
+  fwBalustrade(b, 'whiteTrim', -35, 31.9, -3.2, 31.9, GY, 1.25, 1.05);
+  fwBalustrade(b, 'whiteTrim', 3.2, 31.9, 35, 31.9, GY, 1.25, 1.05);
+  for (const s of [-1, 1]) {
+    fwFB(b, 'whiteTrim', 1.15, 1.8, 1.15, s * 35.2, GY, 31.9);
+    fwFB(b, 'whiteTrim', 1.15, 1.8, 1.15, s * 3.35, GY, 31.9);
+    b.add(G.sph(0.5, 9, 7), 'goldBright', T(s * 35.2, GY + 2.15, 31.9));
+    b.add(G.sph(0.5, 9, 7), 'goldBright', T(s * 3.35, GY + 2.15, 31.9));
+  }
+
+  // —— 两侧与后景的修剪椴树阵、柏树，以及树冠小暖灯
+  for (const s of [-1, 1]) {
+    for (const [tz, th, tr] of [[-16, 10.5, 3.3], [-5, 12.0, 3.7], [6, 11.2, 3.4], [17, 10.0, 3.2], [27.5, 8.6, 2.9]]) {
+      const tx = s * 44.2;
+      fwRoundTree(b, tx, GY, tz, th, tr, 'hedge', rnd);
+      for (let k = 0; k < 9; k++) {
+        const a = rnd() * TAU, rr = tr * (0.35 + rnd() * 0.62);
+        b.add(G.sph(0.11, 5, 4), k % 3 ? 'lampGold' : 'lampWarmWhite', T(tx + Math.cos(a) * rr, GY + th * 0.46 + rnd() * th * 0.5, tz + Math.sin(a) * rr));
+      }
+    }
+    // 柏树/塔形修剪树（后角）
+    for (const [cx, cz, ch] of [[s * 38.5, -24.5, 11], [s * 24.0, -26.5, 9.5]]) {
+      fwCyl(b, 'hedge', 0.25, 2.4, ch, 10, cx, GY, cz);
+    }
+  }
+  for (let i = 0; i < 7; i++) fwRoundTree(b, -36 + i * 12, GY, -29.0, 10.0 + (i % 2) * 1.8, 3.3, 'hedge', rnd);
+
+  // —— 湖岸法式圆形花园岛（两侧）+ 远端湖心金色穹顶音乐亭：穿云段与压轴两侧都是灯树花园，不再是空湖
+  function manorGardenIsle(x, z, R) {
+    // 白色石砌驳岸 + 顶部法式草坪 + 环形修剪绿篱 + 灯树
+    fwCyl(b, 'whiteTrim', R - 0.6, R + 0.6, 3.0, 28, x, -0.7, z);
+    fwCyl(b, 'marble', R - 0.2, R - 0.2, 0.35, 28, x, 2.25, z);
+    fwCyl(b, 'lawn', R - 1.25, R - 1.25, 0.42, 28, x, 2.56, z);
+    fwHedgeArc(b, 'hedgeLight', x, z, R * 0.62, R * 0.62, 0, TAU, 2.95, 0.62, 0.46, 26);
+    for (let k = 0; k < 7; k++) {
+      const a = rnd() * TAU, rr = R * 0.62 * Math.sqrt(rnd());
+      b.add(G.sph(0.2, 6, 4), k % 2 ? 'flowerGold' : 'lampGold', T(x + Math.cos(a) * rr, 3.25, z + Math.sin(a) * rr));
+    }
+    // 三棵灯树 + 中央圆锥修剪树
+    for (let k = 0; k < 3; k++) {
+      const a = k / 3 * TAU + .5 + rnd() * .3, rr = R * 0.38;
+      const tx = x + Math.cos(a) * rr, tz = z + Math.sin(a) * rr;
+      fwRoundTree(b, tx, 2.85, tz, 9.4 + rnd() * 2.4, 3.0 + rnd() * 0.5, k === 1 ? 'hedgeLight' : 'hedge', rnd);
+      for (let j = 0; j < 13; j++) {
+        const aa = rnd() * TAU, r2 = 2.9 * (0.32 + rnd() * 0.58);
+        b.add(G.sph(0.11, 5, 4), j % 3 ? 'lampGold' : 'lampWarmWhite', T(tx + Math.cos(aa) * r2, 7.8 + rnd() * 6.4, tz + Math.sin(aa) * r2));
+      }
+    }
+    fwCyl(b, 'hedge', 0.6, 2.6, 5.6, 10, x, 2.8, z);
+    // 靠湖心一侧的石柱灯
+    const ix = x + (x >= 0 ? -1 : 1) * (R - 1.8);
+    fwLampPost(b, ix, 2.55, z + R * 0.18, 3.6, 0.42);
+    fwLampPost(b, ix, 2.55, z - R * 0.42, 3.4, 0.4);
+  }
+  const mgDefs = [[z => 38, 16.5], [z => 106, 18.5], [z => 174, 17.0], [z => 244, 18.0], [z => 308, 16.0]];
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < mgDefs.length; i++) {
+      const R = mgDefs[i][1] + rnd() * 2.2;
+      manorGardenIsle(s * (136 + R * 0.2 + rnd() * 6), mgDefs[i][0]() + (rnd() - .5) * 12, R);
+    }
+  }
+  // —— 远端湖心金色穹顶音乐亭（终点 U 弯之后 z≈392，仅出现在穿云阶段的远方视野，压轴回望时在身后）
+  {
+    const bx = 4, bz = 396, by = 0.6;
+    fwCyl(b, 'marble', 8.6, 8.6, 1.25, 32, bx, by, bz);
+    fwCyl(b, 'whiteTrim', 7.8, 7.8, 0.5, 32, bx, by + 1.25, bz);
+    const colY = by + 1.75;
+    for (let i = 0; i < 12; i++) {
+      const a = i / 12 * TAU, cxx = bx + Math.sin(a) * 5.5, czz = bz + Math.cos(a) * 5.5;
+      fwCyl(b, 'whiteTrim', 0.42, 0.5, 8.6, 10, cxx, colY, czz);
+      fwCyl(b, 'goldBright', 0.58, 0.58, 0.35, 10, cxx, colY, czz);
+      fwCyl(b, 'goldBright', 0.62, 0.62, 0.3, 10, cxx, colY + 8.25, czz);
+    }
+    fwCyl(b, 'whiteTrim', 6.6, 6.6, 1.0, 28, bx, colY + 8.55, bz);
+    b.add(G.torusX(6.35, 0.28, 8, 32), 'goldBright', T(bx, colY + 9.65, bz));
+    b.add(lathe([[6.3, 0], [6.2, 0.7], [5.85, 1.8], [5.1, 3.2], [3.95, 4.5], [2.45, 5.55], [1.0, 6.25], [0.32, 6.5]], 32), 'copperRoof', T(bx, colY + 9.8, bz));
+    fwCyl(b, 'goldBright', 0.2, 0.36, 2.6, 8, bx, colY + 15.6, bz);
+    b.add(G.sph(0.62, 10, 8), 'goldBright', T(bx, colY + 17.3, bz));
+    // 亭内暖光灯笼 + 环柱灯串
+    b.add(G.cyl(1.4, 1.4, 3.8, 12), 'lampWarmWhite', T(bx, colY + 2.6, bz));
+    for (let i = 0; i < 12; i++) {
+      const a = i / 12 * TAU + TAU / 24;
+      b.add(G.sph(0.16, 5, 4), 'lampGold', T(bx + Math.sin(a) * 6.2, colY + 7.4, bz + Math.cos(a) * 6.2));
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = i / 8 * TAU;
+      fwLampPost(b, bx + Math.sin(a) * 10.6, 0, bz + Math.cos(a) * 10.6, 3.6, 0.4);
+    }
+  }
+
+  // —— 庭院与府邸泛光
+  b.build(MATS, root, true);
+  fwPointLight(root, 0, 13, 29, 0xffd4a2, 1600, 155);
+  fwPointLight(root, -21, 10.5, 17, 0xffc785, 900, 125);
+  fwPointLight(root, 21, 10.5, 17, 0xffc785, 900, 125);
+  fwPointLight(root, -34, 13, 17, 0xffc07e, 760, 120);
+  fwPointLight(root, 34, 13, 17, 0xffc07e, 760, 120);
+  fwPointLight(root, 0, 31, 11, 0xffdcb0, 920, 125);
+  fwPointLight(root, 0, 9.0, 20.3, 0xffcd96, 620, 75);
+  fwPointLight(root, 0, 48, 7, 0xffd7a8, 540, 110);
+
+  scene.fog.color.setHex(0x0a0e1d); scene.fog.density = 0.00112;
+  renderer.toneMappingExposure = 1.13;
+  return root;
+}
+
+if (SCENE_MODE === 'guiyang') buildGuiyangScene();
+else if (SCENE_MODE === 'alpine') buildAlpineScene();
+else if (SCENE_MODE === 'manor') buildManorScene();
+
+/* SCENES_BLOCK_END */
+
+/* =========================================================================
    8. 灯光
    ========================================================================= */
 // 夜空底光压低，让月光与暖色舞台光形成真实的冷暖对比与明暗层次
@@ -2517,14 +3776,18 @@ const spots = [
   { pos: [26, 3, -30], tgt: [0, 35, -4], color: 0xffb45e, intensity: 980, angle: 0.54 },
   { pos: [0, 2.5, 52], tgt: [0, 35, 0], color: 0xffd2a4, intensity: 620, angle: 0.38 },
 ];
+const castleLocalLights = [];
 for (const s of spots) {
   const l = new THREE.SpotLight(s.color, s.intensity, 220 * WS, s.angle, 0.85, 1.65);
   l.position.set(s.pos[0] * WS, s.pos[1] * WS, s.pos[2] * WS); l.target.position.set(s.tgt[0] * WS, s.tgt[1] * WS, s.tgt[2] * WS); scene.add(l, l.target);
+  castleLocalLights.push(l);
 }
 // 桥头 / 城门的小暖光
 for (const [x, y, z, inten] of [[0, 8.5, 23.5, 100], [-2.6, 7, 34, 52], [2.6, 7, 34, 52], [0, 6.5, 54, 80], [27.4, 10, 9.5, 62], [-27.4, 10, 9.5, 62]]) {
   const pl = new THREE.PointLight(0xffab5e, inten * 1.15, 46 * WS, 1.8); pl.position.set(x * WS, y * WS, z * WS); scene.add(pl);
+  castleLocalLights.push(pl);
 }
+if (SCENE_MODE !== 'castle') for (const l of castleLocalLights) l.visible = false;
 
 /* =========================================================================
    9. FPV 飞行轨迹
@@ -2548,9 +3811,13 @@ function buildSpiralPoints() {
 }
 const CAMERA_PRESETS = {
   forwardTurn: {
-    label: '前行穿云 · 调头回望', closed: false, turnStyle: 'turn', turnDir: 1, bank: 0.46,
-    // 从城堡北侧高空一路向前飞：沿左翼外侧掠过（不穿塔尖）→ 横切到右前方湖面 → 远端压坡调头正对城堡
-    points: () => [[-34, 84, -150], [-58, 80, -92], [-72, 72, -34], [-68, 68, 24], [-48, 66, 62], [-16, 76, 88], [18, 84, 116], [46, 80, 142], [36, 68, 162], [48, 56, 184]]
+    label: '前行穿云 · 调头回望', closed: false, turnStyle: 'uturn', uturn: true, turnDir: 1, bank: 0.52,
+    // 从城堡北侧高空一路向前飞：沿左翼外侧掠过（不穿塔尖）→ 横切到右前方湖面 → 在远端沿真实半圆压坡 U 形掉头回望城堡
+    // 航线终点对齐 FAR_POS 右侧 2R、与 FAR_POS 同 z、平飞朝向 +z，调头段以该点为弧起点、FAR_POS 为弧终点
+    points: () => [
+      [-34, 84, -150], [-58, 82, -94], [-72, 76, -36], [-66, 72, 22], [-44, 70, 62], [-10, 74, 92],
+      [26, 80, 120], [46, 78, 146], [49, 72, 170], [45.5, 62, 186], [43.077, 54.5, 196], [43.077, 53.5, 204.615]
+    ]
   },
   pullback: {
     label: '环绕穿梭 · 倒退拉远', closed: true, legacyPull: true, legacyLook: true,
@@ -3847,7 +5114,7 @@ computeFPVTransform(WEAVE_DUR, _PULL_P0, _PULL_Q0, null, null, false);
 const PULL_TANGENT = new THREE.Vector3();         // u 空间起点切线 = 穿越末速度 × PULL_DUR（满动量衔接，位置速度连续）
 let PULL_ALPHA = 0;                               // 云台转角缓动的初斜率（对齐穿越末角速度，且方向一致时才接管）
 let PULL_SPIN_P = 0;                              // 云台单调缓动指数（θ=1-(1-u)^p：角速度从末段角速度一路衰减到 0，绝不回摆、不夹停）
-let PULL_TURN_Y0 = 0, PULL_TURN_DY = 0, PULL_TURN_P0 = 0, PULL_TURN_P1 = 0, PULL_TURN_Z0 = 0, PULL_TURN_BANK = 0;
+let PULL_TURN_Y0 = 0, PULL_TURN_DY = 0, PULL_TURN_P0 = 0, PULL_TURN_P1 = 0, PULL_TURN_Z0 = 0, PULL_TURN_BANK = 0, PULL_Q0_ROLL = 0;
 let farFovDyn = FAR_FOV, viewNarrow = 0;
 {
   const eps = 1e-3;
@@ -3881,7 +5148,7 @@ function recomputePullParams() {
   // 新运镜（只往前飞/调头回望等）：用显式 YXZ 欧拉角走完压坡调头，避免起点朝向与终点接近反平行时四元数 slerp 轴乱翻
   if (!ACTIVE_CAMERA.legacyPull) {
     _euler.setFromQuaternion(_PULL_Q0, 'YXZ');
-    PULL_TURN_Y0 = _euler.y; PULL_TURN_P0 = _euler.x; PULL_TURN_Z0 = _euler.z;
+    PULL_TURN_Y0 = _euler.y; PULL_TURN_P0 = _euler.x; PULL_TURN_Z0 = _euler.z; PULL_Q0_ROLL = _euler.z;
     _euler.setFromQuaternion(FAR_QUAT, 'YXZ');
     let dy = _euler.y - PULL_TURN_Y0;
     while (dy > Math.PI) dy -= TAU; while (dy < -Math.PI) dy += TAU;
@@ -3889,6 +5156,39 @@ function recomputePullParams() {
     if (Math.abs(Math.abs(dy) - Math.PI) < 0.22) dy = (ACTIVE_CAMERA.turnDir || 1) * Math.PI;
     PULL_TURN_DY = dy; PULL_TURN_P1 = _euler.x; PULL_TURN_BANK = ACTIVE_CAMERA.bank || 0.42;
   }
+}
+/* —— forwardTurn 专用：真实压坡 U 形掉头过渡（不是原地偏航甩尾）
+   位置沿半圆弧：起点 S=_PULL_P0（FAR_POS 正右侧 2R、同 z、朝向 +z）→ 远点 C+(0,R) → 终点 FAR_POS（朝向 -z）；
+   机头指向 = 弧线切线（带俯仰变化）→ 后段平滑带向 FAR_TGT；侧倾按左/右压坡 sin(πu) 入弯、回正，末尾精确落回 FAR_QUAT。 */
+const _utPos = new THREE.Vector3(), _utFwd = new THREE.Vector3(), _utTan = new THREE.Vector3(), _utToTgt = new THREE.Vector3();
+const _utQ0Fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(_PULL_Q0);
+const _utRollQ = new THREE.Quaternion(), _UT_ZAXIS = new THREE.Vector3(0, 0, 1);
+function evalForwardTurnUturn(u, outPos, outQuat) {
+  const uu = clamp(u, 0, 1), u2 = uu * uu, u3 = u2 * uu, u4 = u3 * uu, u5 = u4 * uu;
+  const h01 = 10 * u3 - 15 * u4 + 6 * u5, dh01 = 30 * u2 - 60 * u3 + 30 * u4;
+  const S = _PULL_P0, E = FAR_POS;
+  const Cx = (S.x + E.x) * 0.5, Cz = (S.z + E.z) * 0.5, R = 0.5 * Math.hypot(E.x - S.x, E.z - S.z);
+  const a0 = Math.atan2(S.z - Cz, S.x - Cx), dir = 1;                 // 从 FAR 右侧出发、逆时针压坡左转 180°
+  const th = a0 + dir * Math.PI * uu;
+  outPos.set(Cx + R * Math.cos(th), lerp(S.y, E.y, h01), Cz + R * Math.sin(th));
+  const tx = -dir * R * Math.PI * Math.sin(th), tz = dir * R * Math.PI * Math.cos(th), ty = (E.y - S.y) * dh01;
+  _utTan.set(tx, ty, tz).normalize();
+  _utFwd.copy(_utTan);
+  // 起始 24% 平滑对齐穿越段末帧朝向（含云台滚转），不硬切
+  const wStart = 1 - smoothstep(0, 0.24, uu);
+  if (wStart > 0.0001) _utFwd.lerp(_utQ0Fwd, wStart).normalize();
+  // 调头后段（10%→72%）让机头自然带向城堡/全景凝视点，提前把回望主体带入画，末尾精确对准 FAR_TGT
+  if (uu > 0.10) {
+    _utToTgt.copy(FAR_TGT).sub(outPos).normalize();
+    _utFwd.lerp(_utToTgt, smoothstep(0.10, 0.72, uu)).normalize();
+  }
+  _m4.lookAt(outPos, _utPos.copy(outPos).add(_utFwd), UP);
+  outQuat.setFromRotationMatrix(_m4);
+  // 压坡侧倾：入弯时从原云台 roll 过渡到弯中最大坡度，出弯回正为 0
+  const roll0 = PULL_Q0_ROLL * (1 - smoothstep(0, 0.22, uu));
+  const bank = roll0 + (ACTIVE_CAMERA.bank || 0.62) * Math.pow(Math.sin(Math.PI * uu), 1.18) * (ACTIVE_CAMERA.turnDir >= 0 ? 1 : -1);
+  if (Math.abs(bank) > 1e-5) { _utRollQ.setFromAxisAngle(_UT_ZAXIS, bank); outQuat.multiply(_utRollQ); }
+  return Math.hypot(tx, ty, tz) / PULL_DUR;
 }
 // 全景定格阶段文字左右安全区（NDC，1=画面边缘）：0.86 表示两侧各留约 7% 以上余量，不会出现首尾字贴边/裁切
 const TEXT_FIT_SAFE_X = 0.86;
@@ -4096,22 +5396,32 @@ function advanceAndRender(dt, opts) {
       const dh10 = 1 - 18 * u2 + 32 * u3 - 15 * u4;
       const dh01 = -dh00;
       if (!pullFovSet) { pullFovStart = fovSmooth; pullFovSet = true; }
-      camera.position.set(
-        _PULL_P0.x * h00 + PULL_TANGENT.x * h10 + FAR_POS.x * h01,
-        _PULL_P0.y * h00 + PULL_TANGENT.y * h10 + FAR_POS.y * h01,
-        _PULL_P0.z * h00 + PULL_TANGENT.z * h10 + FAR_POS.z * h01);
-      // 云台：原版沿用单调幂缓动 θ(u)=1-(1-u)^p；新运镜走显式压坡调头（含 180° 回望与侧倾），末尾精确落回 FAR_QUAT
-      if (ACTIVE_CAMERA.legacyPull) {
-        const th = PULL_SPIN_P > 0 ? 1 - Math.pow(1 - u, PULL_SPIN_P) : h01;
-        camera.quaternion.copy(_PULL_Q0).slerp(FAR_QUAT, th);
+      let spd = 0;
+      if (ACTIVE_CAMERA.uturn) {
+        // 前行穿云·调头回望：位置走真实半圆压坡 U 形弯，机头随弧线切线带向城堡
+        spd = evalForwardTurnUturn(u, camera.position, camera.quaternion);
       } else {
-        const bankSign = (PULL_TURN_DY >= 0 ? 1 : -1);
-        _euler.set(
-          lerp(PULL_TURN_P0, PULL_TURN_P1, h01),
-          PULL_TURN_Y0 + PULL_TURN_DY * h01,
-          PULL_TURN_Z0 * (1 - h01) + bankSign * PULL_TURN_BANK * Math.sin(Math.PI * h01),
-          'YXZ');
-        camera.quaternion.setFromEuler(_euler);
+        camera.position.set(
+          _PULL_P0.x * h00 + PULL_TANGENT.x * h10 + FAR_POS.x * h01,
+          _PULL_P0.y * h00 + PULL_TANGENT.y * h10 + FAR_POS.y * h01,
+          _PULL_P0.z * h00 + PULL_TANGENT.z * h10 + FAR_POS.z * h01);
+        // 云台：原版沿用单调幂缓动 θ(u)=1-(1-u)^p；其余新运镜走显式压坡调头（含 180° 回望与侧倾），末尾精确落回 FAR_QUAT
+        if (ACTIVE_CAMERA.legacyPull) {
+          const th = PULL_SPIN_P > 0 ? 1 - Math.pow(1 - u, PULL_SPIN_P) : h01;
+          camera.quaternion.copy(_PULL_Q0).slerp(FAR_QUAT, th);
+        } else {
+          const bankSign = (PULL_TURN_DY >= 0 ? 1 : -1);
+          _euler.set(
+            lerp(PULL_TURN_P0, PULL_TURN_P1, h01),
+            PULL_TURN_Y0 + PULL_TURN_DY * h01,
+            PULL_TURN_Z0 * (1 - h01) + bankSign * PULL_TURN_BANK * Math.sin(Math.PI * h01),
+            'YXZ');
+          camera.quaternion.setFromEuler(_euler);
+        }
+        spd = Math.hypot(
+          _PULL_P0.x * dh00 + PULL_TANGENT.x * dh10 + FAR_POS.x * dh01,
+          _PULL_P0.y * dh00 + PULL_TANGENT.y * dh10 + FAR_POS.y * dh01,
+          _PULL_P0.z * dh00 + PULL_TANGENT.z * dh10 + FAR_POS.z * dh01) / PULL_DUR;
       }
       // 鼠标偏移在拉远开头 0.35s 内平滑淡出，避免穿越→拉远切换那一下云台硬切
       const mo = 1 - smoothstep(0, 0.35, u);
@@ -4122,10 +5432,6 @@ function advanceAndRender(dt, opts) {
       }
       camera.fov = lerp(pullFovStart, farFovDyn, h01); camera.updateProjectionMatrix();
       fovSmooth = camera.fov;
-      const spd = Math.hypot(
-        _PULL_P0.x * dh00 + PULL_TANGENT.x * dh10 + FAR_POS.x * dh01,
-        _PULL_P0.y * dh00 + PULL_TANGENT.y * dh10 + FAR_POS.y * dh01,
-        _PULL_P0.z * dh00 + PULL_TANGENT.z * dh10 + FAR_POS.z * dh01) / PULL_DUR;
       hudSpeed = spd; spN = clamp((spd - 14) / 14, 0, 1);
     } else {
       // —— 全景定格：极缓慢的推近与微移，像电影收尾镜头。
