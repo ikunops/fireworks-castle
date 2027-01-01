@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>焰火幻城 · 控制台</title>
+<style>
+:root{
+  --bg:#070b18; --bg2:#0d1330; --card:rgba(20,28,58,.72); --line:rgba(150,170,255,.16);
+  --txt:#eef2ff; --mut:#8f9ac2; --gold:#ffcf7a; --rose:#ff7fb2; --blue:#7fd3ff; --ok:#63e6b0; --err:#ff6b7d;
+  --radius:16px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:
+  radial-gradient(1100px 520px at 82% -8%, rgba(120,90,255,.22), transparent 60%),
+  radial-gradient(900px 520px at 8% 108%, rgba(255,150,90,.15), transparent 60%),
+  linear-gradient(160deg,#070b18,#0b1128 55%,#0a0e20);color:var(--txt);
+  font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+::-webkit-scrollbar{width:9px;height:9px}::-webkit-scrollbar-thumb{background:rgba(140,160,255,.25);border-radius:9px}
+.hidden{display:none!important}
+
+/* ---------- login ---------- */
+#login{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:50;
+  background:radial-gradient(800px 500px at 50% 20%,rgba(120,90,255,.25),transparent 65%),linear-gradient(160deg,#060a16,#0b1024)}
+.loginCard{width:min(400px,92vw);padding:34px 30px 28px;border-radius:24px;border:1px solid var(--line);
+  background:linear-gradient(170deg,rgba(26,34,72,.9),rgba(12,18,40,.92));box-shadow:0 30px 80px rgba(0,0,0,.55)}
+.loginCard .logo{font-size:26px;font-weight:800;letter-spacing:.04em;background:linear-gradient(90deg,#ffe1a6,#ff9cc4,#8fd8ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.loginCard p{color:var(--mut);margin:8px 0 22px;font-size:13px}
+.loginError{color:var(--err);font-size:13px;min-height:20px;margin-top:10px}
+
+/* ---------- topbar ---------- */
+.topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:14px;padding:12px 22px;
+  background:rgba(7,11,24,.78);backdrop-filter:blur(18px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:17px;white-space:nowrap}
+.brand i{width:30px;height:30px;border-radius:10px;display:grid;place-items:center;font-style:normal;font-size:17px;
+  background:linear-gradient(135deg,#ffb35c,#ff5fa2 55%,#6e8bff);box-shadow:0 0 24px rgba(255,130,170,.5)}
+.brand small{font-weight:500;color:var(--mut);font-size:12px;margin-left:4px}
+.spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:5px 12px;border-radius:999px;font-size:12px;border:1px solid var(--line);color:var(--mut);white-space:nowrap}
+.pill .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok)}
+.pill.dirty{color:var(--gold);border-color:rgba(255,207,122,.4)} .pill.dirty .dot{background:var(--gold);box-shadow:0 0 10px var(--gold)}
+.btn{border:1px solid var(--line);background:rgba(255,255,255,.04);padding:8px 14px;border-radius:11px;transition:.16s;white-space:nowrap}
+.btn:hover{background:rgba(255,255,255,.09);border-color:rgba(160,180,255,.35)}
+.btn.primary{border:none;color:#231406;font-weight:800;background:linear-gradient(135deg,#ffe0a0,#ffb45e);box-shadow:0 8px 26px rgba(255,180,94,.28)}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn.primary:disabled{opacity:.5;cursor:default;filter:none}
+.btn.tiny{padding:4px 10px;border-radius:8px;font-size:12px}
+.btn.dashed{border-style:dashed;width:100%;padding:12px;color:var(--mut)}
+.btn.dashed:hover{color:var(--txt)}
+.btn.danger{color:#ffb3bb;border-color:rgba(255,107,125,.35)}
+.iconbtn{border:1px solid var(--line);background:transparent;border-radius:8px;width:28px;height:28px;display:grid;place-items:center;color:var(--mut)}
+.iconbtn:hover{color:#fff;background:rgba(255,255,255,.08)}
+.iconbtn.danger:hover{color:#fff;background:rgba(255,107,125,.35)}
+
+/* ---------- layout ---------- */
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 520px;gap:20px;max-width:1560px;margin:0 auto;padding:20px 22px 70px;align-items:start}
+.tabs{display:flex;gap:8px;margin-bottom:14px}
+.tab{padding:9px 18px;border-radius:12px;border:1px solid transparent;background:transparent;color:var(--mut);font-weight:600}
+.tab.on{background:rgba(255,255,255,.07);border-color:var(--line);color:var(--txt)}
+.tab .cnt{font-size:11px;color:var(--mut);margin-left:4px}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;margin-bottom:14px;backdrop-filter:blur(10px);box-shadow:0 12px 34px rgba(0,0,0,.18)}
+.card-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.card-h h2{font-size:15px;margin:0;font-weight:700}
+.card-h small{color:var(--mut);font-size:12px}
+.card-h .hactions{margin-left:auto;display:flex;gap:8px;align-items:center}
+.ltitle{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.ltitle h2{font-size:16px}
+.ltitle small{color:var(--mut);font-size:12px}
+.badge{font-size:11px;padding:3px 8px;border-radius:7px;background:rgba(255,207,122,.14);color:var(--gold);font-weight:700}
+.line.off{opacity:.52}
+.line.off .body{pointer-events:none}
+.lines.disabled{opacity:.38;pointer-events:none;filter:grayscale(.4)}
+.grpHint{color:var(--mut);font-size:12px;margin:-4px 0 10px}
+
+.bigswitch{display:flex;align-items:center;gap:14px;cursor:pointer;padding:4px 2px}
+.bigswitch input{display:none}
+.bigswitch .knob{width:52px;height:30px;border-radius:999px;background:rgba(255,255,255,.12);position:relative;flex:none;transition:.2s}
+.bigswitch .knob::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:.2s}
+.bigswitch input:checked + .knob{background:linear-gradient(90deg,#ffb45e,#ff7fb2)}
+.bigswitch input:checked + .knob::after{left:25px}
+.bigswitch b{display:block;font-size:15px}
+.bigswitch em{display:block;font-style:normal;color:var(--mut);font-size:12px;margin-top:2px}
+.bigswitch.on b{color:var(--gold)}
+
+.miniChk{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mut);cursor:pointer}
+.miniChk input{accent-color:#ffb45e;width:15px;height:15px}
+
+.row2{display:grid;grid-template-columns:minmax(220px,1fr) minmax(260px,1.05fr);gap:14px 20px;align-items:start;margin-bottom:12px}
+.fld{display:flex;flex-direction:column;gap:5px;min-width:0}
+.fld>span,.lbl{font-size:12px;color:var(--mut);letter-spacing:.01em}
+.fld input[type=number],.fld input[type=text],.fld select,.pwdInput{background:rgba(5,9,22,.55);border:1px solid var(--line);border-radius:9px;padding:8px 10px;outline:none;width:100%;transition:.15s}
+.fld input:focus,.pwdInput:focus{border-color:rgba(255,190,110,.65);box-shadow:0 0 0 3px rgba(255,180,94,.12)}
+.fld input[type=text].fontIn{font-family:ui-monospace,Consolas,monospace;font-size:12px}
+.grid3,.grid4{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:11px 14px}
+.grid3{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+.grp{margin-top:10px;padding-top:10px;border-top:1px dashed rgba(150,170,255,.12)}
+.grp h3{font-size:12.5px;margin:0 0 9px;color:#cfd6ff;font-weight:600}
+.grp h3 small{color:var(--mut);font-weight:400;margin-left:6px;font-size:11.5px}
+details.adv{margin-top:12px;border:1px dashed rgba(150,170,255,.16);border-radius:11px;padding:9px 12px;background:rgba(4,8,20,.25)}
+details.adv summary{cursor:pointer;color:var(--mut);font-size:12.5px;user-select:none}
+details.adv[open] summary{margin-bottom:11px;color:#cfd6ff}
+
+.colorbox{display:flex;flex-direction:column;gap:6px}
+.colors{display:flex;flex-direction:column;gap:6px}
+.crow{display:flex;align-items:center;gap:8px}
+.crow input[type=color]{width:34px;height:26px;padding:0;border:1px solid var(--line);border-radius:7px;background:none}
+.crow input[type=range]{flex:1;accent-color:#ffb45e;min-width:60px}
+.crow .bval{width:34px;text-align:right;font-size:12px;color:var(--gold);font-variant-numeric:tabular-nums}
+.crow .iconbtn{width:22px;height:22px;font-size:11px}
+
+.note{color:var(--mut);font-size:12.5px;margin:8px 0 2px}
+textarea.times{width:100%;min-height:62px;background:rgba(5,9,22,.55);border:1px solid var(--line);border-radius:10px;padding:9px 11px;outline:none;resize:vertical;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;line-height:1.7}
+textarea.times:focus{border-color:rgba(255,190,110,.65)}
+
+.rounds{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.rrow{display:grid;grid-template-columns:44px repeat(5,minmax(0,1fr)) 30px;gap:8px;align-items:end}
+.rrow .rh{font-size:11.5px;color:var(--mut);padding-bottom:6px}
+.rrow input{background:rgba(5,9,22,.55);border:1px solid var(--line);border-radius:8px;padding:7px 8px;width:100%;outline:none}
+
+.pals{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:10px}
+.pal{position:relative;display:flex;flex-direction:column;align-items:center;gap:5px;padding:9px 6px 7px;border-radius:12px;border:1px solid var(--line);background:rgba(5,9,22,.4);opacity:.45;transition:.15s}
+.pal i{width:100%;height:22px;border-radius:7px;background:linear-gradient(90deg,var(--a),var(--b));box-shadow:0 0 14px color-mix(in srgb,var(--a) 55%,transparent)}
+.pal span{font-size:11.5px;color:var(--mut)}
+.pal.on{opacity:1;border-color:rgba(255,205,130,.55);background:rgba(255,190,110,.08)}
+.pal.on span{color:var(--gold)}
+.pal:hover{transform:translateY(-1px)}
+
+.rangeTbl{width:100%;border-collapse:collapse;font-size:12px}
+.rangeTbl th{color:var(--mut);font-weight:500;text-align:left;padding:4px 6px 6px;font-size:11.5px}
+.rangeTbl td{padding:4px 6px}
+.rangeTbl input{width:100%;background:rgba(5,9,22,.55);border:1px solid var(--line);border-radius:7px;padding:5px 6px;outline:none;font-size:12px}
+
+/* ---------- stage ---------- */
+.stage{position:sticky;top:78px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;backdrop-filter:blur(10px);box-shadow:0 20px 50px rgba(0,0,0,.3)}
+.stage-bar{display:flex;align-items:center;gap:10px;padding:11px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.stage-bar .dot{width:8px;height:8px;border-radius:50%;background:var(--pink,#ff7fb2);box-shadow:0 0 10px #ff7fb2}
+.stage-bar b{font-size:13.5px}
+.seg{display:flex;background:rgba(4,8,20,.5);border:1px solid var(--line);border-radius:9px;padding:2px}
+.seg button{border:none;background:transparent;padding:4px 9px;border-radius:7px;font-size:12px;color:var(--mut)}
+.seg button.on{background:rgba(255,255,255,.1);color:var(--txt)}
+.stage-frame{position:relative;background:#02030a;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.stage-frame.mobile{aspect-ratio:auto;height:620px}
+.stage-frame iframe{border:none;width:100%;height:100%;display:block;background:#02030a}
+.stage-frame.mobile iframe{width:min(340px,88%);height:100%;border-radius:22px;box-shadow:0 0 0 6px #0a0e1c,0 20px 50px rgba(0,0,0,.6)}
+.pv-loading{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(2,4,12,.72);color:var(--mut);font-size:13px;letter-spacing:.04em}
+.pv-loading.show{display:flex}
+.stage-foot{padding:9px 14px 11px;color:var(--mut);font-size:12px;border-top:1px solid var(--line)}
+.stage-close{display:none}
+
+/* ---------- modal & toast ---------- */
+.modal{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(2,4,12,.7);backdrop-filter:blur(6px);padding:20px}
+.modal-box{width:min(620px,96vw);max-height:84vh;display:flex;flex-direction:column;border-radius:20px;border:1px solid var(--line);background:linear-gradient(170deg,#141c3e,#0b1024);box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.modal-h{display:flex;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line)}
+.modal-h h3{margin:0;font-size:16px}
+.modal-h button{margin-left:auto}
+.modal-b{padding:16px 20px;overflow:auto}
+.modal-f{padding:12px 20px 16px;display:flex;justify-content:flex-end;gap:10px;border-top:1px solid var(--line)}
+.vrow{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:rgba(5,9,22,.35)}
+.vrow .vtime{font-size:13px}.vrow .vnote{color:var(--mut);font-size:12px}
+.vrow .btn{margin-left:auto}
+.userinfo{color:var(--mut);font-size:12px;margin-top:6px}
+#toast{position:fixed;left:50%;bottom:30px;transform:translate(-50%,16px);z-index:80;padding:11px 20px;border-radius:12px;background:rgba(16,24,52,.95);border:1px solid rgba(140,220,180,.4);color:#c8ffe8;font-size:13.5px;opacity:0;pointer-events:none;transition:.25s;box-shadow:0 12px 40px rgba(0,0,0,.45);max-width:90vw;text-align:center}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+#toast.err{border-color:rgba(255,107,125,.5);color:#ffc2ca}
+
+@media (max-width:1120px){
+  .layout{grid-template-columns:1fr;padding:14px 14px 70px}
+  .topbar{padding:10px 14px;gap:8px;flex-wrap:wrap}
+  .brand small{display:none}
+  .stage{position:fixed;inset:0;z-index:40;top:0;border-radius:0;display:none;flex-direction:column;background:#070b18;overflow:auto}
+  body.show-stage .stage{display:flex}
+  .stage-frame{flex:1;min-height:260px}
+  .stage-frame.mobile{height:auto}
+  .stage-close{display:inline-flex}
+  .row2{grid-template-columns:1fr}
+  .topbar .btn span.lblfull{display:none}
+}
+</style>
+</head>
+<body>
+
+<!-- ================= 登录 ================= -->
+<div id="login">
+  <form class="loginCard" id="loginForm" autocomplete="off">
+    <div class="logo">✦ 焰火幻城</div>
+    <p>独立管理控制台 · 仅限管理员访问</p>
+    <label class="fld"><span>管理密码</span>
+      <input class="pwdInput" type="password" id="loginPwd" placeholder="输入管理密码" autofocus>
+    </label>
+    <div class="loginError" id="loginErr"></div>
+    <button class="btn primary" type="submit" style="width:100%;padding:11px;margin-top:6px">进 入 控 制 台</button>
+  </form>
+</div>
+
+<!-- ================= 主界面 ================= -->
+<div id="app" class="hidden">
+  <header class="topbar">
+    <div class="brand"><i>✦</i>焰火幻城 · 控制台<small>文字烟花 / 礼花编排</small></div>
+    <span class="pill" id="dirtyPill"><span class="dot"></span><span id="dirtyTxt">已同步线上</span></span>
+    <div class="spacer"></div>
+    <button class="btn" data-action="toggleStage" id="btnStage" style="display:none">预览</button>
+    <button class="btn" data-action="openVersions">版本历史</button>
+    <button class="btn" data-action="resetAll">恢复默认</button>
+    <button class="btn" data-action="openPwd">改密码</button>
+    <button class="btn" data-action="logout">退出</button>
+    <button class="btn primary" id="btnSave" data-action="save">保存并发布</button>
+  </header>
+
+  <main class="layout">
+    <section class="editor">
+      <div class="tabs">
+        <button class="tab on" data-tab="text">文字烟花 <span class="cnt" id="cntText"></span></button>
+        <button class="tab" data-tab="fw">烟花编排 <span class="cnt" id="cntFw"></span></button>
+      </div>
+      <div id="panelText"></div>
+      <div id="panelFw" class="hidden"></div>
+      <div class="note" id="metaLine" style="text-align:center;margin-top:18px"></div>
+    </section>
+
+    <aside class="stage" id="stage">
+      <div class="stage-bar">
+        <span class="dot"></span><b>实时预览</b>
+        <div class="seg" id="aspectSeg">
+          <button data-action="aspect" data-v="desktop" class="on">横屏</button>
+          <button data-action="aspect" data-v="mobile">竖屏</button>
+        </div>
+        <div class="seg" id="timeSeg">
+          <button data-action="ptime" data-v="0">从头</button>
+          <button data-action="ptime" data-v="15.6">拉远</button>
+          <button data-action="ptime" data-v="16.9" class="on">压轴</button>
+        </div>
+        <button class="btn tiny" data-action="refreshPreview" title="重新加载预览">↻</button>
+        <button class="btn tiny stage-close" data-action="toggleStage">收起</button>
+      </div>
+      <div class="stage-frame" id="stageFrame">
+        <iframe id="pv" allow="autoplay; fullscreen" allowfullscreen></iframe>
+        <div class="pv-loading" id="pvLoading">正在装载预览画面…</div>
+      </div>
+      <div class="stage-foot">预览用当前编辑中的参数实时渲染（无需保存，不影响线上页面）。手机上也可以直接打开线上页面看效果。</div>
+    </aside>
+  </main>
+</div>
+
+<div class="modal hidden" id="modal">
+  <div class="modal-box">
+    <div class="modal-h"><h3 id="modalTitle"></h3><button class="iconbtn" data-action="closeModal">✕</button></div>
+    <div class="modal-b" id="modalBody"></div>
+    <div class="modal-f" id="modalFoot"></div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+/* ============================================================
+   焰火幻城 · 控制台前端（原生 JS，无依赖）
+   配置结构对应 /var/www/fireworks/fireworks-config.json
+   ============================================================ */
+const PUBLIC_URL = 'https://www.hc0f1414e.nyat.app:17360/fireworks/';
+const PALETTES = [
+  ['#ffd27a', '#ff9a2e'], ['#ff2d45', '#ff7a4a'], ['#ff3ea5', '#bf4dff'], ['#9a6bff', '#4a8dff'],
+  ['#3ee6ff', '#5c9dff'], ['#39ffb5', '#d4ff66'], ['#4a8dff', '#d6e4ff'], ['#ffffff', '#cfe4ff'],
+  ['#ff8a3d', '#ffe66b'], ['#ff4f8b', '#ffc0dc'], ['#a0f0ff', '#ff9de2'],
+];
+let cfg = null, savedStr = '', meta = {}, previewTime = 16.9, previewOn = true, tab = 'text';
+let previewTimer = null, pvSeq = 0, aspect = 'desktop';
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const clone = o => JSON.parse(JSON.stringify(o));
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/* ---------- 小工具 ---------- */
+function toast(msg, kind) {
+  const t = $('#toast'); t.textContent = msg; t.className = 'show ' + (kind || '');
+  clearTimeout(t._tm); t._tm = setTimeout(() => { t.className = ''; }, 2600);
+}
+async function api(url, opts) {
+  opts = opts || {};
+  opts.credentials = 'same-origin';
+  opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+  let res;
+  try { res = await fetch(url, opts); } catch (e) { throw new Error('网络请求失败，请检查与服务器的连接'); }
+  let j = null; try { j = await res.json(); } catch (e) {}
+  if (res.status === 401 && url !== '/api/login' && url !== '/api/session') {
+    showLogin(); throw new Error('登录已过期，请重新登录');
+  }
+  if (!res.ok || !j || j.ok === false) throw new Error((j && j.error) || ('请求失败（' + res.status + '）'));
+  return j;
+}
+function setByPath(obj, path, val) {
+  const ps = path.split('.'); let o = obj;
+  for (let i = 0; i < ps.length - 1; i++) o = o[ps[i]];
+  o[ps[ps.length - 1]] = val;
+}
+function getByPath(obj, path) {
+  const ps = path.split('.'); let o = obj;
+  for (let i = 0; i < ps.length; i++) o = o[ps[i]];
+  return o;
+}
+function fmtTime(ts) {
+  const d = new Date(ts);
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function b64url(str) {
+  const bytes = new TextEncoder().encode(str); let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/* ---------- 颜色互转（HDR 线性 RGB ↔ #hex + 亮度） ---------- */
+function hdrToHex(arr) {
+  const m = Math.max(arr[0], arr[1], arr[2], 1e-4);
+  const g = v => Math.round(255 * Math.pow(Math.max(0, Math.min(1, v / m)), 1 / 2.2));
+  return '#' + [arr[0], arr[1], arr[2]].map(v => g(v).toString(16).padStart(2, '0')).join('');
+}
+function hexToLinear(hex) {
+  const n = parseInt(hex.replace('#', ''), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255].map(v => Math.pow(v, 2.2));
+}
+function setHue(arr, hex) {
+  const lin = hexToLinear(hex), m = Math.max(lin[0], lin[1], lin[2], 1e-4), cur = Math.max(arr[0], arr[1], arr[2], 0.1);
+  return lin.map(v => Number((v / m * cur).toFixed(3)));
+}
+function setBright(arr, b) {
+  const cur = Math.max(arr[0], arr[1], arr[2], 1e-4);
+  return arr.map(v => Number((v / cur * b).toFixed(3)));
+}
+
+/* ---------- 登录 / 初始化 ---------- */
+function showLogin() {
+  $('#app').classList.add('hidden'); $('#login').classList.remove('hidden');
+  setTimeout(() => { const el = $('#loginPwd'); if (el) el.focus(); }, 30);
+}
+$('#loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const pwd = $('#loginPwd').value; $('#loginErr').textContent = '';
+  if (!pwd) { $('#loginErr').textContent = '请输入管理密码'; return; }
+  try {
+    await api('/api/login', { method: 'POST', body: JSON.stringify({ password: pwd }) });
+    $('#loginPwd').value = ''; await enterApp();
+  } catch (err) { $('#loginErr').textContent = err.message; }
+});
+
+async function enterApp() {
+  $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
+  try {
+    const r = await api('/api/config');
+    cfg = r.config; meta = r.meta || {}; savedStr = JSON.stringify(cfg);
+    renderAll(); updateMetaLine(); updateDirty();
+    // 窄屏默认收起预览
+    if (window.innerWidth <= 1120) { document.body.classList.remove('show-stage'); $('#btnStage').style.display = 'inline-flex'; }
+    refreshPreview(true);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+function updateMetaLine() {
+  const el = $('#metaLine');
+  el.textContent = meta.updatedAt ? ('线上配置最近更新：' + fmtTime(meta.updatedAt) + ' · 历史版本 ' + (meta.versions || 0) + ' 个 · 公开页面默认每轮演出约 ' + (cfg && cfg.text ? '自动适配时长' : '33') + ' 秒循环') : '';
+}
+function updateDirty() {
+  if (!cfg) return;
+  const dirty = JSON.stringify(cfg) !== savedStr;
+  const pill = $('#dirtyPill');
+  pill.classList.toggle('dirty', dirty);
+  $('#dirtyTxt').textContent = dirty ? '有未保存的修改' : '已同步线上';
+}
+
+/* ---------- 预览 ---------- */
+function refreshPreview(forceNow) {
+  if (!cfg || !previewOn) return;
+  clearTimeout(previewTimer);
+  const run = () => {
+    const pv = $('#pv'); if (!pv) return;
+    $('#pvLoading').classList.add('show');
+    pvSeq++;
+    pv.src = PUBLIC_URL + '?t=' + previewTime + '&pv=' + Date.now() + '_' + pvSeq + '#cfg=' + b64url(JSON.stringify(cfg));
+  };
+  if (forceNow === true) run(); else previewTimer = setTimeout(run, 900);
+}
+$('#pv').addEventListener('load', () => { $('#pvLoading').classList.remove('show'); });
+setTimeout(() => { const pv = $('#pv'); if (pv && pv.src) $('#pvLoading').classList.remove('show'); }, 6000);
+
+/* ---------- 渲染：文字面板 ---------- */
+function fld(label, path, val, opt) {
+  opt = opt || {};
+  const attrs = [];
+  if (opt.attrs) attrs.push(opt.attrs);
+  if (opt.cls) attrs.push('class="' + opt.cls + '"');
+  if (opt.title) attrs.push('title="' + esc(opt.title) + '"');
+  return '<label class="fld"><span>' + label + '</span><input type="' + (opt.type || 'number') + '" data-path="' + path + '" value="' + esc(val) + '" ' + attrs.join(' ') + '></label>';
+}
+
+function renderAll() {
+  renderText();
+  renderFireworks();
+  const n = cfg.text.lines.length;
+  $('#cntText').textContent = cfg.text.enabled ? (n + ' 行') : '无文字版';
+  $('#cntFw').textContent = (cfg.fireworks.rounds.length + ' 轮齐放');
+}
+
+function updateMasterVisual() {
+  const on = cfg.text.enabled;
+  const el = $('#masterText');
+  if (el) {
+    el.classList.toggle('on', on);
+    el.querySelector('b').textContent = on ? '文字烟花已开启' : '无文字版（已注释掉全部文字）';
+  }
+  const linesEl = $('.lines');
+  if (linesEl) linesEl.classList.toggle('disabled', !on);
+  $('#cntText').textContent = on ? (cfg.text.lines.length + ' 行') : '无文字版';
+}
+
+function renderText() {
+  const T = cfg.text;
+  let h = '<section class="card master"><div class="card-h"><h2>文字总开关</h2></div>' +
+    '<label class="bigswitch ' + (T.enabled ? 'on' : '') + '" id="masterText"><input type="checkbox" data-path="text.enabled" ' + (T.enabled ? 'checked' : '') + '>' +
+    '<span class="knob"></span><div><b>' + (T.enabled ? '文字烟花已开启' : '无文字版（已注释掉全部文字）') + '</b>' +
+    '<em>关闭后：2027 / 名字 / 任意文字行都不出场、也不占净空区，礼花可以铺满整片天空（相当于无文字版）</em></div></label></section>';
+  h += '<div class="lines ' + (T.enabled ? '' : 'disabled') + '">';
+  T.lines.forEach((ln, i) => { h += renderLine(ln, i); });
+  h += '</div>';
+  if (T.lines.length < 3) h += '<button class="btn dashed" data-action="addLine">＋ 再来一行（当前 ' + T.lines.length + ' 行，最多 3 行）</button>';
+  else h += '<div class="note" style="text-align:center">已达到 3 行上限。删除一行后可再添加。</div>';
+  $('#panelText').innerHTML = h;
+  T.lines.forEach((_, i) => renderColorList(i));
+}
+
+function renderLine(ln, i) {
+  const chars = Array.from(ln.text || '').length;
+  const canDel = cfg.text.lines.length > 1;
+  return '<article class="card line ' + (ln.enabled === false ? 'off' : '') + '" data-line="' + i + '">' +
+    '<div class="card-h"><div class="ltitle"><span class="badge">第 ' + (i + 1) + ' 行</span><h2 class="ltxt">' + esc(ln.text) + '</h2>' +
+    '<small><span class="lcnt">' + chars + '</span> 个字 · <span class="lcnt">' + chars + '</span> 发礼花</small></div>' +
+    '<div class="hactions"><label class="miniChk"><input type="checkbox" data-path="text.lines.' + i + '.enabled" ' + (ln.enabled !== false ? 'checked' : '') + '> 启用</label>' +
+    (canDel ? '<button class="iconbtn danger" data-action="delLine" data-idx="' + i + '" title="删除这一行">✕</button>' : '') + '</div></div>' +
+    '<div class="body">' +
+      '<div class="row2">' +
+        '<label class="fld"><span>文字内容（≤10 字，每个字一发礼花；改完文字即可自定义）</span>' +
+        '<input type="text" data-path="text.lines.' + i + '.text" value="' + esc(ln.text) + '" maxlength="10" placeholder="如 2027 / 李茜婵 / 新年快乐" style="font-size:16px;padding:10px 12px;letter-spacing:.04em"></label>' +
+        '<div class="colorbox"><span class="lbl">每字配色（按字循环，可拖亮度）</span><div class="colors" id="colors-' + i + '"></div>' +
+        '<div><button class="btn tiny" data-action="addColor" data-idx="' + i + '">＋ 加一个颜色</button></div></div>' +
+      '</div>' +
+      '<div class="grp"><h3>位置 <small>世界坐标：X 左右移动 / Y 高低 / Z 前后</small></h3><div class="grid3">' +
+        fld('横坐标 X', 'text.lines.' + i + '.x', ln.x, { attrs: 'min="-260" max="260" step="1"', title: '正值向右，负值向左' }) +
+        fld('高度 Y', 'text.lines.' + i + '.y', ln.y, { attrs: 'min="20" max="330" step="1"', title: '越大越高（默认数字 172、名字 226）' }) +
+        fld('纵深 Z', 'text.lines.' + i + '.z', ln.z, { attrs: 'min="-220" max="100" step="1"', title: '负值更远、正值更近（默认 -62）' }) +
+      '</div></div>' +
+      '<div class="grp"><h3>大小与密度</h3><div class="grid4">' +
+        fld('宽度 W', 'text.lines.' + i + '.width', ln.width, { attrs: 'min="30" max="640" step="1"', title: '整行文字占的世界宽度；想让字更大就调大它' }) +
+        fld('高度 H', 'text.lines.' + i + '.height', ln.height, { attrs: 'min="14" max="260" step="1"', title: '字高（世界单位）' }) +
+        fld('采样步距', 'text.lines.' + i + '.step', ln.step, { attrs: 'min="1" max="8" step="1"', title: '越小粒子越密越清楚（1 最密但最吃性能，默认 2~3）' }) +
+        fld('粒子大小 下限', 'text.lines.' + i + '.sizeLo', ln.sizeLo, { attrs: 'min="0.1" max="4" step="0.01"' }) +
+        fld('粒子大小 上限', 'text.lines.' + i + '.sizeHi', ln.sizeHi, { attrs: 'min="0.1" max="6" step="0.01"' }) +
+        fld('爆心花心大小', 'text.lines.' + i + '.heartScale', ln.heartScale, { attrs: 'min="0.05" max="1.2" step="0.01"', title: '每个字炸开瞬间那朵放射礼花的相对大小' }) +
+      '</div></div>' +
+      '<div class="grp"><h3>出场节奏 <small>时间均相对“抵达全景机位”那一刻</small></h3><div class="grid4">' +
+        fld('起始秒', 'text.lines.' + i + '.start', ln.start, { attrs: 'min="0" max="14" step="0.01"', title: '这一行第一发礼花爆开的时刻（秒）' }) +
+        fld('字间间隔 s', 'text.lines.' + i + '.gap', ln.gap, { attrs: 'min="0.08" max="1.5" step="0.01"', title: '相邻两个字依次炸开的间隔' }) +
+        fld('升空时长 s', 'text.lines.' + i + '.rise', ln.rise, { attrs: 'min="0.5" max="3" step="0.01"', title: '礼花从湖面升到爆点的耗时' }) +
+      '</div></div>' +
+      '<div class="grp"><h3>手机竖屏自适应 <small>竖屏时这一行横向收窄与左右平移</small></h3><div class="grid4">' +
+        fld('竖屏横向缩放', 'text.lines.' + i + '.narrowSx', ln.narrowSx, { attrs: 'min="0.3" max="1.2" step="0.01"', title: '1 = 不收窄；默认数字 0.69、名字 0.78' }) +
+        fld('竖屏右移', 'text.lines.' + i + '.narrowDx', ln.narrowDx, { attrs: 'min="-100" max="100" step="1"', title: '正值右移，负值左移（默认名字 +16 避开左上角 OSD）' }) +
+      '</div></div>' +
+      '<details class="adv"><summary>高级参数（字体 / 描边 / 净空余量 / 发射点段数）</summary>' +
+        '<div class="grid3">' +
+          '<label class="fld" style="grid-column:1/-1"><span>字体（CSS font 简写，需本机有对应字体）</span><input type="text" class="fontIn" data-path="text.lines.' + i + '.font" value="' + esc(ln.font) + '"></label>' +
+          fld('描边宽度', 'text.lines.' + i + '.strokeW', ln.strokeW, { attrs: 'min="0" max="24" step="1"', title: '0 = 不加描边；笔画细的字可加 4~10 加粗' }) +
+          fld('净空横余量', 'text.lines.' + i + '.padX', ln.padX, { attrs: 'min="0" max="80" step="1"', title: '礼花净空区在字框左右外扩多少（还会乘以上方“离文字距离余量”）' }) +
+          fld('净空纵余量', 'text.lines.' + i + '.padY', ln.padY, { attrs: 'min="0" max="80" step="1"', title: '礼花净空区在字框上下外扩多少' }) +
+          fld('火箭上升段数', 'text.lines.' + i + '.rs', ln.rs, { attrs: 'min="8" max="80" step="1"', title: '礼花升空拖尾的采样段数，越大越细腻' }) +
+        '</div>' +
+        '<div class="note">发射点坐标（rockets）与火箭亮度等更底层参数可在保存后的 JSON 或版本导出里微调；通常不需要改。</div>' +
+      '</details>' +
+    '</div></article>';
+}
+
+function renderColorList(li) {
+  const ln = cfg.text.lines[li]; const box = document.getElementById('colors-' + li); if (!box || !ln) return;
+  box.innerHTML = ln.colors.map((c, ci) => {
+    const mx = Math.max(c[0], c[1], c[2]);
+    return '<div class="crow">' +
+      '<input type="color" value="' + hdrToHex(c) + '" data-colorhex="' + li + ':' + ci + '" title="点击改色相">' +
+      '<input type="range" min="0.5" max="6" step="0.05" value="' + mx.toFixed(2) + '" data-colorbright="' + li + ':' + ci + '" title="亮度（HDR 增益）">' +
+      '<span class="bval">' + mx.toFixed(2) + '</span>' +
+      (ln.colors.length > 1 ? '<button class="iconbtn danger" data-action="delColor" data-idx="' + li + '" data-ci="' + ci + '" title="删掉这个颜色">✕</button>' : '') +
+      '</div>';
+  }).join('');
+}
+
+/* ---------- 渲染：烟花面板 ---------- */
+function renderFireworks() {
+  const F = cfg.fireworks, sc = F.scales;
+  let h = '';
+  // 配色
+  h += '<section class="card"><div class="card-h"><h2>礼花配色</h2><small>' + (F.palettes ? ('已选 ' + F.palettes.length + ' / 11 套') : '全部 11 套随机') + '</small>' +
+    '<div class="hactions"><button class="btn tiny" data-action="palAll">全选</button></div></div><div class="pals">' +
+    PALETTES.map((p, i) => {
+      const on = !F.palettes || F.palettes.indexOf(i) >= 0;
+      return '<button class="pal ' + (on ? 'on' : '') + '" data-action="togglePal" data-idx="' + i + '" style="--a:' + p[0] + ';--b:' + p[1] + '"><i></i><span>套装 ' + (i + 1) + '</span></button>';
+    }).join('') + '</div></section>';
+  // 净空/中心
+  h += '<section class="card"><div class="card-h"><h2>净空区与中心舞台</h2><small>控制烟花离文字多远、画面正中区域铺多宽</small></div><div class="grid3">' +
+    fld('离文字距离余量 ×', 'fireworks.clearance.grow', F.clearance.grow, { attrs: 'min="0" max="4" step="0.05"', title: '字框外扩余量倍率；越大越远离文字，0 = 紧贴字框' }) +
+    fld('火球核心半径系数', 'fireworks.clearance.core', F.clearance.core, { attrs: 'min="0.1" max="1.1" step="0.01"', title: '净空判定用火球半径的多少倍；越小允许礼花靠得越近' }) +
+    fld('中心区横向范围 |nx|', 'fireworks.center.limit.nxMax', F.center.limit.nxMax, { attrs: 'min="0.2" max="1.2" step="0.01"', title: '屏幕坐标：1 = 画面最右/最左边缘' }) +
+    fld('中心区最低 ny', 'fireworks.center.limit.nyMin', F.center.limit.nyMin, { attrs: 'min="-1" max="0.5" step="0.01"', title: '-0.45 ≈ 城堡下方；越负越往下' }) +
+    fld('中心区最高 ny', 'fireworks.center.limit.nyMax', F.center.limit.nyMax, { attrs: 'min="-0.5" max="1" step="0.01"', title: '0.48 ≈ 画面上方 1/4；越正越往上（注意别压到文字）' }) +
+    '</div><details class="adv"><summary>中心舞台三个区域的爆点范围（世界坐标，单位同文字位置）</summary>' +
+    '<table class="rangeTbl"><tr><th>区域</th><th>X 最小</th><th>X 最大</th><th>Y 最小</th><th>Y 最大</th><th>Z 最小</th><th>Z 最大</th></tr>' +
+    [['k0', '两翼身后上方（大朵）'], ['k1', '身前两侧（中小朵）'], ['k2', '主尖顶后方（中朵）']].map(([k, label]) => {
+      const r = F.center.ranges[k]; const base = 'fireworks.center.ranges.' + k;
+      const inp = (axis, idx) => '<td><input type="number" data-path="' + base + '.' + axis + '.' + idx + '" value="' + r[axis][idx] + '" step="1"></td>';
+      return '<tr><td>' + label + '</td>' + inp('x', 0) + inp('x', 1) + inp('y', 0) + inp('y', 1) + inp('z', 0) + inp('z', 1) + '</tr>';
+    }).join('') + '</table></details></section>';
+  // 种子
+  h += '<section class="card"><div class="card-h"><h2>烟花随机种子</h2><small>同一套参数下，换种子会得到不同的烟花落点</small></div><div class="grid3">' +
+    fld('种子', 'fireworks.seed', F.seed, { attrs: 'min="0" max="2147483647" step="1"' }) +
+    '<div style="display:flex;align-items:flex-end"><button class="btn" data-action="diceSeed">🎲 随机换一套</button></div></div></section>';
+  // 开场
+  h += '<section class="card"><div class="card-h"><h2>开场齐放</h2><small>抵达全景机位的第一波大礼花</small></div><div class="grid4">' +
+    fld('朵数', 'fireworks.opening.count', F.opening.count, { attrs: 'min="0" max="60" step="1"' }) +
+    fld('持续时长 s', 'fireworks.opening.span', F.opening.span, { attrs: 'min="0" max="2" step="0.05"' }) +
+    fld('最小尺寸', 'fireworks.opening.scaleLo', F.opening.scaleLo, { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('最大尺寸', 'fireworks.opening.scaleHi', F.opening.scaleHi, { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    '</div></section>';
+  // 轮次
+  h += '<section class="card"><div class="card-h"><h2>齐放轮次（高潮波）</h2><small>每轮 = 外圈 + 两翼身后大朵 + 身前，时间与朵数都能改</small></div>' +
+    '<div class="rrow"><span class="rh">#</span><span class="rh">起爆秒</span><span class="rh">外圈朵数</span><span class="rh">两翼身后</span><span class="rh">身前朵数</span><span class="rh">持续 s</span><span></span></div>' +
+    '<div class="rounds" id="roundsBox"></div><button class="btn tiny" data-action="addRound">＋ 加一轮齐放</button></section>';
+  // 尺寸区间
+  h += '<section class="card"><div class="card-h"><h2>礼花尺寸区间</h2><small>scale = 相对大小（1 = 标准大朵，越大越震撼）</small></div><div class="grid4">' +
+    fld('外圈 最小', 'fireworks.scales.outer.0', sc.outer[0], { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('外圈 最大', 'fireworks.scales.outer.1', sc.outer[1], { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('两翼大朵 最小', 'fireworks.scales.big.0', sc.big[0], { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('两翼大朵 最大', 'fireworks.scales.big.1', sc.big[1], { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('身前 最小', 'fireworks.scales.front.0', sc.front[0], { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('身前 最大', 'fireworks.scales.front.1', sc.front[1], { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('过门 最小', 'fireworks.scales.stream.0', sc.stream[0], { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('过门 最大', 'fireworks.scales.stream.1', sc.stream[1], { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('中心·身后 最小', 'fireworks.scales.centerBig.0', sc.centerBig[0], { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('中心·身后 最大', 'fireworks.scales.centerBig.1', sc.centerBig[1], { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('中心·身前 最小', 'fireworks.scales.centerFront.0', sc.centerFront[0], { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('中心·身前 最大', 'fireworks.scales.centerFront.1', sc.centerFront[1], { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('中心·尖顶后 最小', 'fireworks.scales.centerMid.0', sc.centerMid[0], { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('中心·尖顶后 最大', 'fireworks.scales.centerMid.1', sc.centerMid[1], { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('收尾柳瀑大小', 'fireworks.scales.willow', sc.willow, { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    '</div></section>';
+  // 过门 & 中心补位
+  h += '<section class="card"><div class="card-h"><h2>幕间过门烟花</h2><small>两轮齐放之间的稀疏礼花，维持节奏</small></div>' +
+    '<label class="miniChk" style="margin-bottom:10px"><input type="checkbox" data-path="fireworks.stream.enabled" ' + (F.stream.enabled ? 'checked' : '') + '> 启用过门烟花</label>' +
+    '<span class="lbl">起爆时刻列表（秒，逗号或空格分隔，升序）</span><textarea class="times" data-times="fireworks.stream.times">' + esc(F.stream.times.join(', ')) + '</textarea></section>';
+  h += '<section class="card"><div class="card-h"><h2>中心舞台持续补位</h2><small>城堡正中区域（两翼身后 / 身前两侧 / 主尖顶后方）轮转补花</small></div>' +
+    '<label class="miniChk" style="margin-bottom:10px"><input type="checkbox" data-path="fireworks.center.enabled" ' + (F.center.enabled ? 'checked' : '') + '> 启用中心补位</label>' +
+    '<span class="lbl">起爆时刻列表（秒，逗号或空格分隔，升序）</span><textarea class="times" data-times="fireworks.center.times">' + esc(F.center.times.join(', ')) + '</textarea></section>';
+  // 收尾 & 手动
+  h += '<section class="card"><div class="card-h"><h2>收尾柳瀑</h2></div>' +
+    '<label class="miniChk" style="margin-bottom:10px"><input type="checkbox" data-path="fireworks.willow.enabled" ' + (F.willow.enabled ? 'checked' : '') + '> 启用金色柳瀑收尾</label>' +
+    '<div class="grid4">' + fld('起爆秒', 'fireworks.willow.t', F.willow.t, { attrs: 'min="0" max="25" step="0.01"' }) + fld('几发', 'fireworks.willow.count', F.willow.count, { attrs: 'min="0" max="8" step="1"' }) + '</div></section>';
+  h += '<section class="card"><div class="card-h"><h2>手动“压轴齐放”按钮</h2><small>点击页面底部 ✦压轴齐放 时额外的烟花数量</small></div><div class="grid4">' +
+    fld('主礼花朵数', 'fireworks.trigger.count', F.trigger.count, { attrs: 'min="0" max="80" step="1"' }) +
+    fld('中心补位朵数', 'fireworks.trigger.centerCount', F.trigger.centerCount, { attrs: 'min="0" max="80" step="1"' }) +
+    fld('尺寸下限', 'fireworks.trigger.scaleLo', F.trigger.scaleLo, { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    fld('尺寸上限', 'fireworks.trigger.scaleHi', F.trigger.scaleHi, { attrs: 'min="0.3" max="2.5" step="0.01"' }) +
+    '</div></section>';
+  $('#panelFw').innerHTML = h;
+  renderRounds();
+}
+
+function renderRounds() {
+  const box = $('#roundsBox'); if (!box) return;
+  const rs = cfg.fireworks.rounds;
+  if (!rs.length) { box.innerHTML = '<div class="note">还没有齐放轮次，点下方按钮添加。</div>'; return; }
+  box.innerHTML = rs.map((rd, i) => {
+    const b = 'fireworks.rounds.' + i + '.';
+    const inp = (k, v) => '<input type="number" data-path="' + b + k + '" value="' + v + '" step="' + (k === 't' || k === 'span' ? '0.01' : '1') + '" min="0">';
+    return '<div class="rrow"><span class="rh" style="font-weight:700;color:var(--gold);padding-bottom:8px">' + (i + 1) + '</span>' +
+      inp('t', rd.t) + inp('outer', rd.outer) + inp('big', rd.big) + inp('front', rd.front) + inp('span', rd.span) +
+      '<button class="iconbtn danger" data-action="delRound" data-idx="' + i + '" title="删掉这一轮">✕</button></div>';
+  }).join('');
+}
+
+/* ---------- 事件：输入绑定 ---------- */
+document.addEventListener('input', e => {
+  const el = e.target; if (!cfg) return;
+  if (el.dataset.path) {
+    const p = el.dataset.path;
+    let v;
+    if (el.type === 'checkbox') v = el.checked;
+    else if (el.type === 'number' || el.type === 'range') { v = Number(el.value); if (el.value === '' || !isFinite(v)) return; }
+    else v = el.value;
+    setByPath(cfg, p, v);
+    afterPathChange(el, p, v);
+    return;
+  }
+  if (el.dataset.colorhex) {
+    const [li, ci] = el.dataset.colorhex.split(':').map(Number);
+    const arr = cfg.text.lines[li].colors[ci];
+    cfg.text.lines[li].colors[ci] = setHue(arr, el.value);
+    renderColorList(li);
+    afterAnyChange();
+    return;
+  }
+  if (el.dataset.colorbright) {
+    const [li, ci] = el.dataset.colorbright.split(':').map(Number);
+    const arr = cfg.text.lines[li].colors[ci];
+    cfg.text.lines[li].colors[ci] = setBright(arr, Number(el.value));
+    const crow = el.closest('.crow'); if (crow) crow.querySelector('.bval').textContent = Number(el.value).toFixed(2);
+    afterAnyChange();
+    return;
+  }
+});
+
+document.addEventListener('change', e => {
+  const el = e.target; if (!cfg) return;
+  if (el.dataset.path && (el.type === 'number' || el.type === 'checkbox')) {
+    const p = el.dataset.path;
+    if (el.type === 'number') {
+      let v = Number(el.value);
+      if (!isFinite(v)) v = 0;
+      const mn = el.min !== '' ? Number(el.min) : -Infinity, mx = el.max !== '' ? Number(el.max) : Infinity;
+      if (v < mn) v = mn; if (v > mx) v = mx;
+      if (el.step === '1' || p.indexOf('.count') >= 0 || p.indexOf('.seed') >= 0) v = Math.round(v);
+      if (Number(el.value) !== v) el.value = v;
+      setByPath(cfg, p, v);
+      afterPathChange(el, p, v);
+    }
+    return;
+  }
+  if (el.dataset.times) {
+    const p = el.dataset.times;
+    const arr = String(el.value || '').split(/[\s,，;；]+/).map(x => Number(x)).filter(x => isFinite(x) && x >= 0 && x <= 25).sort((a, b) => a - b);
+    setByPath(cfg, p, arr.slice(0, 80));
+    el.value = getByPath(cfg, p).join(', ');
+    afterAnyChange();
+  }
+});
+
+function afterPathChange(el, p, v) {
+  if (p === 'text.enabled') {
+    updateMasterVisual();
+  } else if (/^text\.lines\.\d+\.enabled$/.test(p)) {
+    const card = el.closest('.line'); if (card) card.classList.toggle('off', !v);
+  } else if (/^text\.lines\.\d+\.text$/.test(p)) {
+    const i = Number(p.split('.')[2]); const ln = cfg.text.lines[i];
+    const card = el.closest('.line');
+    if (card) {
+      const chars = Array.from(ln.text || '').length;
+      const t = card.querySelector('.ltxt'); if (t) t.textContent = ln.text || '（空）';
+      card.querySelectorAll('.lcnt').forEach(x => x.textContent = chars);
+    }
+  } else if (p === 'fireworks.clearance.grow') {
+    // 仅预览
+  }
+  afterAnyChange();
+}
+function afterAnyChange() {
+  updateDirty();
+  refreshPreview(false);
+}
+
+/* ---------- 事件：点击动作 ---------- */
+document.addEventListener('click', async e => {
+  const btn = e.target.closest('[data-action]'); if (!btn) return;
+  const act = btn.dataset.action;
+  const idx = btn.dataset.idx !== undefined ? Number(btn.dataset.idx) : null;
+  try {
+    if (act === 'save') { await saveConfig(); }
+    else if (act === 'logout') { await api('/api/logout', { method: 'POST', body: '{}' }); cfg = null; showLogin(); }
+    else if (act === 'addLine') {
+      if (cfg.text.lines.length >= 3) return;
+      const prev = cfg.text.lines[cfg.text.lines.length - 1];
+      const prevLen = Array.from(prev.text || '').length || 1;
+      const start = Math.min(13.5, Number((prev.start + (prevLen - 1) * prev.gap + 0.46).toFixed(2)));
+      cfg.text.lines.push({
+        id: 'line' + (cfg.text.lines.length + 1), enabled: true, text: '新年快乐',
+        x: 0, y: 118, z: -62, width: 150, height: 36, start: start, gap: 0.4, rise: 1.15,
+        font: 'bold 250px "SimSun", "Songti SC", "STSong", "Noto Serif SC", serif', strokeW: 0, step: 2, sizeLo: 0.5, sizeHi: 0.86,
+        colors: [[1.4, 3.4, 2.4], [3.3, 1.4, 3.4], [3.6, 2.7, 1.1], [1.0, 2.7, 3.8]],
+        rockets: [[-70, 20], [-24, 52], [24, 52], [70, 20]], heartScale: 0.42,
+        rs: 36, ghostsHead: 8, jX: 2, jZ: 1.5, jT: 0.32, jV: 1.5, trailVy: [-2.4, 0.4],
+        sparkHeadLife: 0.25, sparkHeadSize: 2.3, trailLife: [0.5, 0.9], trailSize: [1.25, 1.7],
+        rocketHead: [8.6, 7.0, 4.2], rocketTrail: [4.4, 2.5, 0.95], shellDeath: 0.9,
+        narrowSx: 0.7, narrowDx: 0, padX: 5, padY: 5
+      });
+      renderAll(); afterAnyChange(); toast('已添加第 ' + cfg.text.lines.length + ' 行，可修改文字/位置/颜色');
+    }
+    else if (act === 'delLine') {
+      if (cfg.text.lines.length <= 1) return;
+      if (!confirm('删除这一行文字？（保存发布后生效，可随时从版本历史回滚）')) return;
+      cfg.text.lines.splice(idx, 1); renderAll(); afterAnyChange();
+    }
+    else if (act === 'addColor') {
+      const cols = cfg.text.lines[idx].colors;
+      if (cols.length >= 10) return toast('每行最多 10 个颜色');
+      cols.push([1.3, 2.6, 3.6]); renderColorList(idx); afterAnyChange();
+    }
+    else if (act === 'delColor') {
+      const li = idx, ci = Number(btn.dataset.ci);
+      const cols = cfg.text.lines[li].colors;
+      if (cols.length <= 1) return;
+      cols.splice(ci, 1); renderColorList(li); afterAnyChange();
+    }
+    else if (act === 'togglePal') {
+      let cur = cfg.fireworks.palettes ? cfg.fireworks.palettes.slice() : [0,1,2,3,4,5,6,7,8,9,10];
+      if (cur.indexOf(idx) >= 0) { if (cur.length === 1) return toast('至少保留 1 套配色'); cur = cur.filter(x => x !== idx); }
+      else cur.push(idx);
+      cur.sort((a, b) => a - b);
+      cfg.fireworks.palettes = cur.length === 11 ? null : cur;
+      renderFireworks(); afterAnyChange();
+    }
+    else if (act === 'palAll') {
+      cfg.fireworks.palettes = null; renderFireworks(); afterAnyChange();
+    }
+    else if (act === 'diceSeed') {
+      cfg.fireworks.seed = Math.floor(Math.random() * 2000000000) + 1;
+      renderFireworks(); afterAnyChange(); toast('已换随机种子，看右侧预览效果');
+    }
+    else if (act === 'addRound') {
+      if (cfg.fireworks.rounds.length >= 10) return toast('最多 10 轮齐放');
+      const rs = cfg.fireworks.rounds; const last = rs[rs.length - 1];
+      rs.push({ t: last ? Number((last.t + 1.28).toFixed(2)) : 4.3, outer: 11, big: 4, front: 2, span: 0.42 });
+      renderFireworks(); afterAnyChange();
+    }
+    else if (act === 'delRound') {
+      cfg.fireworks.rounds.splice(idx, 1); renderFireworks(); afterAnyChange();
+    }
+    else if (act === 'aspect') {
+      aspect = btn.dataset.v;
+      $$('#aspectSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === aspect));
+      $('#stageFrame').classList.toggle('mobile', aspect === 'mobile');
+    }
+    else if (act === 'ptime') {
+      previewTime = Number(btn.dataset.v);
+      $$('#timeSeg button').forEach(b => b.classList.toggle('on', b === btn));
+      refreshPreview(true);
+    }
+    else if (act === 'refreshPreview') { refreshPreview(true); }
+    else if (act === 'toggleStage') { document.body.classList.toggle('show-stage'); }
+    else if (act === 'resetAll') await resetAll();
+    else if (act === 'openVersions') await openVersions();
+    else if (act === 'restoreVersion') await restoreVersion(btn.dataset.id);
+    else if (act === 'openPwd') openPwdModal();
+    else if (act === 'submitPwd') await submitPwd();
+    else if (act === 'closeModal') closeModal();
+    else if (act === 'downloadVersion') {
+      const r = await api('/api/version?id=' + encodeURIComponent(btn.dataset.id));
+      const blob = new Blob([JSON.stringify(r.version.config, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'fireworks-config-' + r.version.id + '.json'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }
+  } catch (err) { toast(err.message || String(err), 'err'); }
+});
+
+$('.tabs').addEventListener('click', e => {
+  const t = e.target.closest('.tab'); if (!t) return;
+  tab = t.dataset.tab;
+  $$('.tab').forEach(x => x.classList.toggle('on', x === t));
+  $('#panelText').classList.toggle('hidden', tab !== 'text');
+  $('#panelFw').classList.toggle('hidden', tab !== 'fw');
+});
+
+/* ---------- 保存 / 重置 / 版本 / 密码 ---------- */
+async function saveConfig() {
+  if (!cfg) return;
+  const btn = $('#btnSave');
+  if (btn.disabled) return;
+  btn.disabled = true; btn.textContent = '发布中…';
+  try {
+    const r = await api('/api/config', { method: 'POST', body: JSON.stringify({ config: cfg }) });
+    cfg = r.config; savedStr = JSON.stringify(cfg);
+    meta.updatedAt = r.meta.updatedAt;
+    try { const rr = await api('/api/config'); meta = Object.assign(meta, rr.meta || {}); } catch (e2) {}
+    renderAll(); updateDirty(); updateMetaLine();
+    toast('已发布 ✓ 线上所有页面下一次打开/刷新即生效');
+  } catch (e) { toast(e.message, 'err'); }
+  finally { btn.disabled = false; btn.textContent = '保存并发布'; }
+}
+
+async function resetAll() {
+  if (!confirm('确定恢复为默认配置吗？（默认：2027 + 李茜婵 · 四轮齐放 · 33 秒循环）\n恢复后会立即发布到线上；当前配置会保留为历史版本，可随时回滚。')) return;
+  try {
+    const r = await api('/api/reset', { method: 'POST', body: '{}' });
+    cfg = r.config; savedStr = JSON.stringify(cfg); meta.updatedAt = r.meta.updatedAt;
+    try { const rr = await api('/api/config'); meta = Object.assign(meta, rr.meta || {}); } catch (e2) {}
+    renderAll(); updateDirty(); updateMetaLine(); refreshPreview(true);
+    toast('已恢复默认配置并发布');
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+function openModal(title, bodyHtml, footHtml) {
+  $('#modalTitle').textContent = title;
+  $('#modalBody').innerHTML = bodyHtml;
+  $('#modalFoot').innerHTML = footHtml || '';
+  $('#modal').classList.remove('hidden');
+}
+function closeModal() { $('#modal').classList.add('hidden'); }
+
+async function openVersions() {
+  const r = await api('/api/versions');
+  const vs = r.versions || [];
+  const html = vs.length ? vs.map((v, i) =>
+    '<div class="vrow"><div><div class="vtime">' + fmtTime(v.ts) + (i === 0 ? ' <span class="badge">最新</span>' : '') + '</div>' +
+    '<div class="vnote">' + esc(v.note || '保存发布') + ' · 版本号 ' + esc(v.id) + '</div></div>' +
+    '<button class="btn tiny" data-action="downloadVersion" data-id="' + esc(v.id) + '">导出 JSON</button>' +
+    '<button class="btn tiny" data-action="restoreVersion" data-id="' + esc(v.id) + '">回滚到此版本</button></div>'
+  ).join('') : '<div class="note">暂无历史版本。</div>';
+  openModal('版本历史（最近 ' + vs.length + ' 个）', html, '<button class="btn" data-action="closeModal">关闭</button>');
+}
+
+async function restoreVersion(id) {
+  if (!confirm('回滚到这个版本并立即发布到线上？当前线上配置会自动保留为一个历史版本，可再次回滚。')) return;
+  const r = await api('/api/restore', { method: 'POST', body: JSON.stringify({ id: id }) });
+  cfg = r.config; savedStr = JSON.stringify(cfg); meta.updatedAt = r.meta.updatedAt;
+  try { const rr = await api('/api/config'); meta = Object.assign(meta, rr.meta || {}); } catch (e2) {}
+  closeModal(); renderAll(); updateDirty(); updateMetaLine(); refreshPreview(true);
+  toast('已回滚并发布');
+}
+
+function openPwdModal() {
+  openModal('修改管理密码',
+    '<div style="display:flex;flex-direction:column;gap:12px">' +
+    '<label class="fld"><span>原密码</span><input class="pwdInput" type="password" id="pwdOld" autocomplete="off"></label>' +
+    '<label class="fld"><span>新密码（8~64 位，建议字母+数字+符号）</span><input class="pwdInput" type="password" id="pwdNew" autocomplete="off"></label>' +
+    '<label class="fld"><span>再输一次新密码</span><input class="pwdInput" type="password" id="pwdNew2" autocomplete="off"></label>' +
+    '<div class="note">修改后立即生效，已登录的会话保持有效。</div></div>',
+    '<button class="btn" data-action="closeModal">取消</button><button class="btn primary" data-action="submitPwd">确认修改</button>');
+}
+async function submitPwd() {
+  const old = $('#pwdOld').value, nw = $('#pwdNew').value, nw2 = $('#pwdNew2').value;
+  if (!old || !nw) return toast('请填写完整', 'err');
+  if (nw.length < 8) return toast('新密码至少 8 位', 'err');
+  if (nw !== nw2) return toast('两次输入的新密码不一致', 'err');
+  try {
+    await api('/api/password', { method: 'POST', body: JSON.stringify({ old: old, new: nw }) });
+    closeModal(); toast('密码已修改');
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveConfig(); }
+  if (e.key === 'Escape') closeModal();
+});
+window.addEventListener('beforeunload', e => {
+  if (cfg && JSON.stringify(cfg) !== savedStr) { e.preventDefault(); e.returnValue = ''; }
+});
+$('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
+
+/* ---------- 启动 ---------- */
+(async function () {
+  try {
+    const r = await api('/api/session');
+    if (r.authed) await enterApp(); else showLogin();
+  } catch (e) { showLogin(); }
+})();
+</script>
+</body>
+</html>

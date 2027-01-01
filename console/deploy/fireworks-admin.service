@@ -1,0 +1,15 @@
+[Unit]
+Description=Fireworks Castle Admin Console
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/fireworks-admin
+ExecStart=/usr/bin/python3 /opt/fireworks-admin/server.py
+Restart=always
+RestartSec=2
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

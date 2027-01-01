@@ -1,0 +1,21 @@
+# ---- secrets: never commit ----
+auth.json
+secret.key
+console/auth.json
+console/secret.key
+.env
+
+# ---- console runtime data ----
+console/versions/
+console/fireworks-config.json
+console/__pycache__/
+*.pyc
+
+# ---- local history snapshots ----
+*-备份.html
+
+# ---- reference copies ----
+_ref/
+
+# ---- Blender experiments (heavy binaries/renders; tracked separately later) ----
+blender-fireworks-castle/
