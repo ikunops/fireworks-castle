@@ -227,7 +227,7 @@ const FW_DEFAULT_CONFIG = {
     "mode": "castle"
   },
   "camera": {
-    "mode": "forwardTurn"
+    "mode": "pullback"
   },
   "moon": {
     "autoAvoid": true,
@@ -525,7 +525,7 @@ const TEXT_VOLLEY_SPAN = 0.9;
 const TEXT_LINE_GAP = 0.46;
 const TEXT_LIFE_CUSTOM = 8.4;
 const TEXT_LIFE_VOLLEY = 12.0;
-// 运镜预设（与 console/admin.html、console/server.py 保持一致）；默认 forwardTurn：只向前飞，远端压坡调头回望全景
+// 运镜预设（与 console/admin.html、console/server.py 保持一致）；默认 pullback（原版环绕穿梭·倒退拉远，闭环航线首尾无缝循环）
 const CAMERA_MODES = ['forwardTurn', 'pullback', 'lowFlyUp', 'spiral', 'dive'];
 // 场景预设（与 console/admin.html、console/server.py 保持一致）：castle=月夜童话城堡（默认），guiyang=贵阳白宫，alpine=欧陆古堡，manor=法式庄园
 const SCENE_MODES = ['castle', 'guiyang', 'alpine', 'manor'];
@@ -539,7 +539,7 @@ function fwSceneMode(v) {
 function fwCamMode(v) {
   var s = String(v == null ? '' : v).trim();
   if (s === 'pullBack' || s === 'orbitBack' || s === 'retreat') s = 'pullback';
-  return CAMERA_MODES.indexOf(s) >= 0 ? s : 'forwardTurn';
+  return CAMERA_MODES.indexOf(s) >= 0 ? s : 'pullback';
 }
 function fwClampNum(v, def, lo, hi) {
   var n = Number(v); if (!isFinite(n)) n = def;
@@ -4734,7 +4734,7 @@ const CAMERA_PRESETS = {
   }
 };
 const CAMERA_MODE = fwCamMode(CFG.camera && CFG.camera.mode);
-const ACTIVE_CAMERA = CAMERA_PRESETS[CAMERA_MODE] || CAMERA_PRESETS.forwardTurn;
+const ACTIVE_CAMERA = CAMERA_PRESETS[CAMERA_MODE] || CAMERA_PRESETS.pullback;
 const PATH_DURATION = 15.6;                     // 一圈 15.6s（按航线弧长匀速采样，速度约 25~50 m/s 的穿越机手感）
 const FOCUS = new THREE.Vector3(0, 37 * WS, 4 * WS);   // 云台凝视点：城堡正面中上部
 
@@ -6226,6 +6226,13 @@ function resetCycle(now) {
   prewarm(now);
 }
 
+// 开环运镜（前行调头 / 贴水跃升 / 螺旋 / 俯冲）循环回到起点时，终点在全景机位朝向城堡、起点在航线另一端朝向湖外，
+// 直接切镜会看到一次多余的 180° 翻转；用极短渐暗→渐亮遮住循环接缝（原版 pullback 是闭环航线，首尾自然衔接，不需要）。
+const loopFadeEl = document.createElement('div');
+loopFadeEl.id = 'loopFade';
+loopFadeEl.style.cssText = 'position:fixed;inset:0;background:#04060d;opacity:0;pointer-events:none;z-index:60;';
+document.body.appendChild(loopFadeEl);
+const LOOP_FADE_ON = !ACTIVE_CAMERA.closed;
 // 单帧推进 + 渲染：实时预览和离线整轮录制共用同一套逻辑（离线模式用固定步长与精确模拟时间，帧与帧之间永远等间隔）
 function advanceAndRender(dt, opts) {
   const offline = !!(opts && opts.offline);
@@ -6243,6 +6250,17 @@ function advanceAndRender(dt, opts) {
     } else if (simTime >= CYCLE) { simTime -= CYCLE; resetCycle(simTime); }      // 一轮演出结束：回到起点重新穿梭
   }
   timeU.value = simTime;
+  // 开环运镜循环接缝渐暗/渐亮（离线录制与非线性截图不受影响）
+  if (offline || mode !== 'fpv' || !LOOP_FADE_ON) {
+    if (loopFadeEl.style.opacity !== '0') loopFadeEl.style.opacity = '0';
+  } else {
+    const tleft = CYCLE - simTime;
+    let op = 0;
+    if (simTime < 0.55) op = 1 - simTime / 0.55;
+    else if (tleft < 0.30) op = 1 - tleft / 0.30;
+    const ops = op > 0.002 ? op.toFixed(3) : '0';
+    if (loopFadeEl.style.opacity !== ops) loopFadeEl.style.opacity = ops;
+  }
 
   // —— 压轴排程：提前把全景环幕齐射与 2027 字样排成任务队列，并在随后每帧只建一小批（摊还建壳耗时，消灭长帧卡顿）
   if (!finalePlanned && simTime >= T_FAR - PULL_DUR * 0.82) { scheduleGrandFinale(T_FAR); finalePlanned = true; }
