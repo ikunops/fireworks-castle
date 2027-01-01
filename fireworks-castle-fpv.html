@@ -2899,6 +2899,21 @@ function buildGuiyangScene() {
     [97.5, 15, 24, -3, 30, 8, 2, 0],
     [113, 17, 22, -2, 34, 9, 2, 0],
   ];
+  // —— 递归子模块「单窗 gyWin」：把一扇窗当作一栋小建筑来做（石套、窗台滴水、托座、窗楣山花、窗棂）
+  function gyWin(x, y, z, w, h, warm, hood) {
+    fwWin(b, warm ? 'winClassicWarm' : 'winClassicRect', x, y, z, w, h);
+    const zf = z + 0.12;
+    fwFB(b, 'baiTrim', 0.42, h + 0.46, 0.44, x - w / 2 - 0.21, y - h / 2 - 0.1, zf);
+    fwFB(b, 'baiTrim', 0.42, h + 0.46, 0.44, x + w / 2 + 0.21, y - h / 2 - 0.1, zf);
+    fwFB(b, 'baiTrim', w + 1.2, 0.3, 0.76, x, y - h / 2 - 0.42, zf + 0.12);
+    fwFB(b, 'baiTrim', w + 0.9, 0.2, 0.56, x, y - h / 2 - 0.64, zf);
+    for (const s2 of [-1, 1]) fwFB(b, 'baiTrim', 0.24, 0.46, 0.42, x + s2 * (w / 2 - 0.45), y - h / 2 - 0.9, zf - 0.04);
+    fwFB(b, 'baiTrim', w + 0.94, 0.32, 0.68, x, y + h / 2 + 0.16, zf + 0.04);
+    if (hood === 1) b.add(fwGableGeo(w + 0.94, 1.0, 0.62), 'baiTrim', T(x, y + h / 2 + 0.48, zf + 0.06));
+    else if (hood === 2) fwFB(b, 'baiTrim', w * 0.9, 0.4, 0.46, x, y + h / 2 + 0.5, zf + 0.06);
+    fwFB(b, 'baiTrim', 0.13, h, 0.18, x, y - h / 2, z + 0.03);
+    for (let k = 1; k <= 3; k++) fwFB(b, 'baiTrim', w, 0.12, 0.16, x, y - h / 2 + k * h / 4, z + 0.03);
+  }
   for (const s of [-1, 1]) {
     for (const [cx0, w, d, zc, h, rh, nd, hasTower] of SIDE_BLOCKS) {
       const cx = s * cx0, top = P_Y + h, zf = zc + d / 2;
@@ -2922,7 +2937,7 @@ function buildGuiyangScene() {
         const wy = P_Y + (r + 0.5) * (h / rows) + 0.3;
         for (let c = 0; c < cols; c++) {
           const wx = cx + (c - (cols - 1) / 2) * ((w - 4.2) / Math.max(1, cols - 1));
-          fwWin(b, (r * 3 + c) % 5 === 0 ? 'winClassicWarm' : 'winClassicRect', wx, wy, zf + 0.06, 2.45, Math.min(6.3, h / rows * 0.62));
+          gyWin(wx, wy, zf + 0.06, 2.45, Math.min(6.3, h / rows * 0.62), (r * 3 + c) % 5 === 0, (r + c) % 2 === 0 ? 2 : 0);
         }
       }
       // 两侧角柱
@@ -2948,13 +2963,13 @@ function buildGuiyangScene() {
   fwFB(b, 'baiTrim', CW + 1.8, 1.15, CD + 1.8, 0, CY - 1.15, CZ);
   fwPerimeter(b, 'lampGold', 0, CZ, CW + 2.0, CD + 2.0, CY, 0.22);
   for (let i = 0; i < 34; i++) fwFB(b, 'baiTrim', 1.1, 0.5, 0.5, -33 + i * 2, CY - 1.95, CZ + CD / 2 + 0.98);
-  // 正面窗阵 5 层 × 8 列（门廊后方三排留给入口与拱窗）
+  // 正面窗阵 5 层 × 8 列（门廊后方三排留给入口与拱窗）——每扇窗走 gyWin 递归子模块（含石套/窗台托座/山花窗楣/窗棂）
   for (let r = 0; r < 5; r++) {
     const yc = P_Y + 6.6 + r * 10.2;
     for (let c = 0; c < 8; c++) {
       const x = (c - 3.5) * 8.2;
       if (r < 3 && Math.abs(x) < 12.6) continue;
-      fwWin(b, (r + c) % 4 === 0 ? 'winClassicWarm' : 'winClassicRect', x, yc, CZ + CD / 2 + 0.07, 2.9, 6.6);
+      gyWin(x, yc, CZ + CD / 2 + 0.07, 2.9, 6.6, (r + c) % 4 === 0, (r + c) % 2 === 0 ? 1 : 2);
     }
   }
   // 侧墙 / 后墙窗（五层）
@@ -3033,33 +3048,15 @@ function buildGuiyangScene() {
   fwCyl(b, 'goldBright', 0.1, 0.24, 1.6, 6, 0, P_Y + 6.8, 21.8);
   b.add(G.sph(0.34, 8, 6), 'goldBright', T(0, P_Y + 8.5, 21.8));
 
-  /* —— 细节层（写实细化）：窗台 / 窗楣 / 三角窗罩山花 / 屋顶金饰球 / 角部金瓶 —— */
-  for (let r = 0; r < 5; r++) {
-    const yc = P_Y + 6.6 + r * 10.2;
-    for (let c = 0; c < 8; c++) {
-      const x = (c - 3.5) * 8.2;
-      if (r < 3 && Math.abs(x) < 12.6) continue;
-      const zf2 = CZ + CD / 2;
-      fwFB(b, 'baiTrim', 3.7, 0.3, 0.7, x, yc - 3.7, zf2 + 0.28);
-      fwFB(b, 'baiTrim', 3.5, 0.32, 0.66, x, yc + 3.3, zf2 + 0.3);
-      if ((r + c) % 2 === 0) b.add(fwGableGeo(3.5, 0.95, 0.6), 'baiTrim', T(x, yc + 3.88, zf2 + 0.32));
-      else fwFB(b, 'baiTrim', 3.0, 0.5, 0.5, x, yc + 3.66, zf2 + 0.32);
-    }
-  }
-  for (const s of [-1, 1]) for (const [cx0, w, d, zc, h, rh, nd] of SIDE_BLOCKS) {
+  /* —— 细节层：侧楼檐口小齿饰 + 主楼檐下托座（modillion）与小金球 —— */
+  for (const s of [-1, 1]) for (const [cx0, w, d, zc, h] of SIDE_BLOCKS) {
     const cx = s * cx0, zf2 = zc + d / 2;
-    const rows = Math.max(2, Math.round(h / 9.6));
-    const cols = Math.max(2, Math.round((w - 1.5) / 4.3));
-    for (let r = 0; r < rows; r++) {
-      const wy = P_Y + (r + 0.5) * (h / rows) + 0.3, hh = Math.min(6.3, h / rows * 0.62);
-      for (let c = 0; c < cols; c++) {
-        const wx = cx + (c - (cols - 1) / 2) * ((w - 4.2) / Math.max(1, cols - 1));
-        fwFB(b, 'baiTrim', 3.1, 0.26, 0.6, wx, wy - hh / 2 - 0.42, zf2 + 0.24);
-        fwFB(b, 'baiTrim', 3.1, 0.26, 0.6, wx, wy + hh / 2 + 0.14, zf2 + 0.24);
-      }
-    }
-    // 檐口小齿饰（每段侧楼正面一排）
     for (let k = 0; k < Math.round(w / 2.2); k++) fwFB(b, 'baiTrim', 0.9, 0.42, 0.45, cx - w / 2 + 1.2 + k * 2.2, P_Y + h - 1.95, zf2 + 0.55);
+  }
+  for (let i = 0; i < 11; i++) {
+    const bx = -31 + i * 6.2;
+    fwFB(b, 'baiTrim', 1.35, 1.3, 1.3, bx, CY - 2.5, CZ + CD / 2 + 0.9);
+    b.add(G.sph(0.26, 6, 5), 'goldBright', T(bx, CY - 0.95, CZ + CD / 2 + 1.6));
   }
   // 主楼孟莎顶正脊金饰球与四角金瓶
   for (const dx of [-20.5, 0, 20.5]) { fwCyl(b, 'goldBright', 0.1, 0.26, 1.4, 6, dx, CY + 13.05, CZ); b.add(G.sph(0.4, 8, 6), 'goldBright', T(dx, CY + 14.75, CZ)); }
@@ -3365,11 +3362,26 @@ function buildAlpineScene() {
   fwFB(cb, 'goldBright', 1.3, 0.16, 0.16, 0, GY + 94.2, -27);
 
   /* —— 城堡外郭：雉堞城墙 + 角楼圆塔 + 门楼 + 高架石桥 —— */
+  // 城墙段子模块：墙脚粗石 + 墙身 + 挑檐 + 雉堞（每个垛自带垛帽石与箭孔）+ 扶壁柱
   function wallRun(x1, z1, x2, z2, h = 7.0) {
     const len = Math.hypot(x2 - x1, z2 - z1), ry = Math.atan2(-(z2 - z1), x2 - x1);
-    cb.add(G.box(len, h, 1.9), 'gothicStone', T((x1 + x2) / 2, GY + h / 2, (z1 + z2) / 2, 0, ry, 0));
-    cb.add(G.box(len + 0.3, 0.5, 2.3), 'whiteTrim', T((x1 + x2) / 2, GY + h + 0.1, (z1 + z2) / 2, 0, ry, 0));
+    const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2;
+    cb.add(G.box(len, h, 1.9), 'gothicStone', T(mx, GY + h / 2, mz, 0, ry, 0));
+    cb.add(G.box(len + 0.1, 1.5, 2.25), 'gothicDark', T(mx, GY + 0.75, mz, 0, ry, 0));
+    cb.add(G.box(len + 0.3, 0.5, 2.3), 'whiteTrim', T(mx, GY + h + 0.1, mz, 0, ry, 0));
     fwCrenels(cb, 'gothicStone', x1, z1, x2, z2, GY + h + 0.35, 1.05, 1.15, 0.95);
+    const n = Math.max(1, Math.round(len / 2.1));
+    for (let i = 0; i < n; i++) {
+      const tt = (i + 0.5) / n, px = x1 + (x2 - x1) * tt, pz = z1 + (z2 - z1) * tt;
+      cb.add(G.box(len / n * 0.62, 0.2, 1.0), 'whiteTrim', T(px, GY + h + 1.5, pz, 0, ry, 0));
+      cb.add(G.box(0.26, 0.5, 0.45), 'gothicDark', T(px, GY + h + 0.85, pz, 0, ry, 0));
+    }
+    const np = Math.max(2, Math.round(len / 10));
+    for (let k = 0; k <= np; k++) {
+      const tt = k / np, px = x1 + (x2 - x1) * tt, pz = z1 + (z2 - z1) * tt;
+      cb.add(G.box(1.5, h * 0.86, 2.5), 'gothicStone', T(px, GY + h * 0.43, pz, 0, ry, 0));
+      cb.add(G.box(1.8, 0.45, 2.8), 'whiteTrim', T(px, GY + h * 0.86, pz, 0, ry, 0));
+    }
   }
   wallRun(-42, 20, 22.4, 20);
   wallRun(40, 20, 42, 20);
@@ -3378,12 +3390,26 @@ function buildAlpineScene() {
   wallRun(-42, -42, 42, -42);
   // 四角圆塔（矮胖角楼 + 锥形顶）
   for (const [cx, cz] of [[-42, 20], [42, 20], [-42, -42], [42, -42]]) {
+    // 角塔子模块：粗石塔脚 + 塔身 + 两道石腰线 + 托座挑檐 + 垛口环 + 锥顶 + 箭窗/门洞
     fwCyl(cb, 'gothicDark', 5.6, 6.0, 4.0, 16, cx, GY, cz);
     fwCyl(cb, 'gothicStone', 5.0, 5.6, 24.0, 16, cx, GY + 4.0, cz);
+    fwCyl(cb, 'whiteTrim', 5.58, 5.62, 0.36, 16, cx, GY + 11.0, cz);
+    fwCyl(cb, 'whiteTrim', 5.44, 5.48, 0.36, 16, cx, GY + 19.2, cz);
+    for (let k = 0; k < 14; k++) {
+      const a = k / 14 * TAU;
+      cb.add(G.box(0.62, 0.9, 0.62), 'gothicStone', T(cx + Math.sin(a) * 5.05, GY + 26.2, cz + Math.cos(a) * 5.05, 0, a, 0));
+      cb.add(G.box(0.8, 0.26, 0.8), 'whiteTrim', T(cx + Math.sin(a) * 5.2, GY + 26.75, cz + Math.cos(a) * 5.2, 0, a, 0));
+    }
     fwCyl(cb, 'whiteTrim', 6.1, 5.2, 1.4, 16, cx, GY + 27.0, cz);
+    for (let k = 0; k < 12; k++) {
+      const a = k / 12 * TAU;
+      cb.add(G.box(0.85, 0.9, 0.5), 'gothicStone', T(cx + Math.sin(a) * 5.35, GY + 28.9, cz + Math.cos(a) * 5.35, 0, a, 0));
+      cb.add(G.box(0.95, 0.18, 0.62), 'whiteTrim', T(cx + Math.sin(a) * 5.35, GY + 29.42, cz + Math.cos(a) * 5.35, 0, a, 0));
+    }
     cb.add(G.cone(5.8, 11.5, 16), 'slateRoof', T(cx, GY + 28.4 + 5.75, cz));
     cb.add(G.sph(0.45, 8, 6), 'goldBright', T(cx, GY + 40.4, cz));
-    for (const dx of [-1.6, 1.6]) fwWin(cb, 'winGothicCool', cx + dx, GY + 15.5, cz + 5.42, 1.5, 4.2);
+    for (const [dx, yy] of [[-1.6, 15.5], [1.6, 15.5], [-1.4, 8.6], [1.4, 8.6]]) fwWin(cb, 'winGothicCool', cx + dx, GY + yy, cz + 5.42, 1.5, 4.2);
+    fwWin(cb, 'winGothic', cx, GY + 2.6, cz + 5.6, 2.2, 4.6);
   }
   // 门楼（GX=31, GZ=18.5）：双圆角塔 + 尖拱门 + 雉堞
   const GX = 31, GZ = 18.5;
@@ -3414,6 +3440,19 @@ function buildAlpineScene() {
 
   // 前院地面灯
   for (const [lx, lz] of [[-30, 13], [-16, 13], [-2, 15], [11, 15], [-38, 2]]) fwLampPost(cb, lx, GY, lz, 3.1, 0.36);
+
+  /* —— 城外坡地上的小屋群（子模块 alHouse：粗石脚 + 石墙 + 山墙瓦顶 + 烟囱 + 门 + 暖窗 + 台阶）—— */
+  function alHouse(x, z, w, d, h) {
+    fwFB(cb, 'gothicDark', w + 0.6, 1.2, d + 0.6, x, GY - 0.4, z);
+    fwFB(cb, 'gothicStone', w, h, d, x, GY + 0.8, z);
+    cb.add(fwGableGeo(d + 0.9, h * 0.58, w + 0.9), 'slateRoof', T(x, GY + 0.8 + h, z, 0, Math.PI / 2, 0));
+    fwFB(cb, 'goldBright', 0.16, 0.16, w + 0.9, x, GY + 0.8 + h + h * 0.58 - 0.12, z);
+    fwFB(cb, 'gothicDark', 0.9, 2.2, 0.9, x + w * 0.26, GY + 0.8 + h + h * 0.2, z - d * 0.18);
+    fwFB(cb, 'gothicDark', 1.3, 2.4, 0.3, x, GY + 0.8, z + d / 2 + 0.06);
+    for (const s2 of [-1, 1]) fwWin(cb, 'winClassicWarm', x + s2 * w * 0.28, GY + 2.6, z + d / 2 + 0.06, 0.95, 1.9);
+    fwFB(cb, 'gothicStone', 2.4, 0.22, 0.7, x, GY + 0.3, z + d / 2 + 0.5);
+  }
+  for (const [hx, hz, hw, hd, hh] of [[9.5, 27.4, 5.2, 4.4, 4.2], [17.4, 25.0, 4.6, 4.0, 3.8], [-14.5, 27.5, 5.4, 4.4, 4.4], [-22.4, 25.2, 4.6, 4.0, 3.8], [-31.5, 27.0, 4.2, 3.8, 3.4]]) alHouse(hx, hz, hw, hd, hh);
 
   /* —— 岩坡上的针叶林（避开圣城、桥廊与 spiral 低空起点走廊）—— */
   for (let i = 0; i < 480; i++) {
@@ -3792,6 +3831,11 @@ function buildManorScene() {
     const a = i / 10 * TAU, rr = 3.7;
     b.add(G.cyl(0.06, 0.15, 2.3, 6), 'fountainSpray', T(FX + Math.cos(a) * rr, GY + 2.3, FZ + Math.sin(a) * rr));
   }
+  // 飞溅水珠（两圈大小不一的亮点，让喷泉有“粒子”层次）
+  for (let i = 0; i < 18; i++) {
+    const a = i / 18 * TAU + 0.2, rr = 3.2 + (i % 4) * 0.24;
+    b.add(G.sph(0.15 + (i % 3) * 0.04, 6, 5), 'fountainSpray', T(FX + Math.cos(a) * rr, GY + 3.7 + (i % 5) * 0.5, FZ + Math.sin(a) * rr));
+  }
   for (const [lx, lz] of [[-9.0, 17.4], [9.0, 17.4], [-9.0, 36.6], [9.0, 36.6], [-12.2, 27.0], [12.2, 27.0], [-45.8, 40.8], [45.8, 40.8]]) fwLampPost(b, lx, GY + 0.05, lz, 3.4, 0.42);
 
   /* —— 前缘石栏杆与花坛界桩 —— */
@@ -3804,11 +3848,28 @@ function buildManorScene() {
     b.add(G.sph(0.56, 9, 7), 'goldBright', T(s * 4.4, GY + 2.4, 41.6));
   }
 
-  /* —— 两侧与后景的修剪椴树阵、柏树，以及树冠小暖灯（树冠控制在 spiral 低空起点之外）—— */
+  /* —— 两侧与后景的修剪椴树阵（递归枝干树 mnTree：树干→一级枝→二级小枝→叶团簇）、柏树与树冠小暖灯 —— */
+  function mnTree(x, y, z, h, r) {
+    const th = h * 0.5;
+    fwCyl(b, 'wood', 0.2, 0.4, th, 8, x, y, z);
+    for (let k = 0; k < 5; k++) {
+      const a = k / 5 * TAU + rnd() * 0.5, tilt = 0.42 + rnd() * 0.2, bl = h * (0.26 + rnd() * 0.1);
+      const bx = x + Math.cos(a) * bl * 0.42, bz = z + Math.sin(a) * bl * 0.42, by = y + th * 0.82 + bl * 0.38;
+      b.add(G.cyl(0.1, 0.2, bl, 6), 'wood', T(bx, by, bz, Math.sin(a) * tilt, 0, -Math.cos(a) * tilt));
+      const ex = x + Math.cos(a) * bl * 0.9, ez = z + Math.sin(a) * bl * 0.9, ey = y + th * 0.88 + bl * 0.78;
+      b.add(G.sph(r * (0.52 + rnd() * 0.18), 9, 7), 'hedge', T(ex, ey, ez));
+      for (let j = 0; j < 3; j++) {
+        const aa = rnd() * TAU, rr2 = r * 0.52;
+        b.add(G.sph(r * (0.26 + rnd() * 0.18), 8, 6), j % 2 ? 'hedgeLight' : 'hedge', T(ex + Math.cos(aa) * rr2, ey + (rnd() - 0.3) * r * 0.55, ez + Math.sin(aa) * rr2));
+      }
+    }
+    b.add(G.sph(r * 0.8, 10, 8), 'hedge', T(x, y + h * 0.86, z));
+    b.add(G.sph(r * 0.46, 8, 6), 'hedgeLight', T(x + r * 0.2, y + h * 1.0, z - r * 0.15));
+  }
   for (const s of [-1, 1]) {
     for (const [tz, th, tr] of [[-16, 8.8, 2.6], [-7, 9.4, 2.8], [2, 9.0, 2.6], [12, 9.2, 2.7], [22, 9.0, 2.6], [31, 8.8, 2.6], [39, 8.4, 2.5]]) {
       const tx = s * 58.8;
-      fwRoundTree(b, tx, GY, tz, th, tr, 'hedge', rnd);
+      mnTree(tx, GY, tz, th, tr);
       for (let k = 0; k < 8; k++) {
         const a = rnd() * TAU, rr = tr * (0.35 + rnd() * 0.58);
         b.add(G.sph(0.11, 5, 4), k % 3 ? 'lampGold' : 'lampWarmWhite', T(tx + Math.cos(a) * rr, GY + th * 0.46 + rnd() * th * 0.48, tz + Math.sin(a) * rr));
@@ -3819,7 +3880,7 @@ function buildManorScene() {
       fwCyl(b, 'hedge', 0.25, 2.4, ch, 10, cx, GY, cz);
     }
   }
-  for (let i = 0; i < 9; i++) fwRoundTree(b, -48 + i * 12, GY, -30.5, 8.6 + (i % 2) * 1.4, 2.6, 'hedge', rnd);
+  for (let i = 0; i < 9; i++) mnTree(-48 + i * 12, GY, -30.5, 8.6 + (i % 2) * 1.4, 2.6);
 
   /* —— 湖岸法式圆形花园岛（两侧）+ 远端湖心金色穹顶音乐亭 —— */
   function manorGardenIsle(x, z, R) {
