@@ -89,7 +89,7 @@ def norm_line(ln, i):
     if not re.match(r'^[A-Za-z0-9_-]+$', base['id']):
         base['id'] = 'line%d' % (i + 1)
     base['enabled'] = as_bool(ln.get('enabled'), True)
-    txt = as_str(ln.get('text'), base['text'], 10)
+    txt = as_str(ln.get('text'), base['text'], 24)
     base['text'] = txt if txt else base['text']
     base['x'] = rnd(clamp_num(ln.get('x'), -260, 260, base['x']))
     base['y'] = rnd(clamp_num(ln.get('y'), 20, 330, base['y']))

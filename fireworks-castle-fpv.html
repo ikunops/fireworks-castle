@@ -24,6 +24,7 @@ canvas#scene{position:fixed;inset:0;width:100%;height:100%;display:block;outline
   linear-gradient(to bottom,rgba(2,4,14,.72) 0%,rgba(2,4,14,.22) 18%,rgba(2,4,14,0) 34%,rgba(2,4,14,0) 68%,rgba(2,4,14,.55) 88%,rgba(2,4,14,.82) 100%)}
 body.ui-hidden #ui{opacity:0}
 body.ui-hidden #ui *{pointer-events:none!important}
+body.recording-export #ui{opacity:0;transition:none}
 
 .hdr{position:relative;display:flex;justify-content:space-between;align-items:flex-start;gap:24px}
 .brand .eyebrow{display:flex;align-items:center;gap:12px;font-size:11px;letter-spacing:.42em;color:rgba(255,213,138,.82);font-weight:500;text-transform:uppercase;text-shadow:0 0 18px rgba(255,170,80,.45)}
@@ -2822,34 +2823,37 @@ function updateScheduler(now) {
 }
 
 /* ---------- 自定义文字烟花（配置驱动）：每一行文字由若干发特制礼花从湖面升空，依次在各自字的爆心炸开 ---------- */
-function queueLineShells(L, tFirst) {
+// 单字礼花：逐字拆成独立任务，长句（最多 24 字）时也能在压轴队列里逐帧摊还，不会一帧建完整行卡一下
+function queueLineCharShells(L, tFirst, i) {
   const cfg = L.cfg, n = L.chars.length;
-  if (!n) return;
+  if (!n || i < 0 || i >= n) return;
   const hd = cfg.rocketHead || [9.5, 7.6, 4.4], tr = cfg.rocketTrail || [4.6, 2.6, 1.0];
   const head = hdr(hd[0], hd[1], hd[2]), trail = hdr(tr[0], tr[1], tr[2]);
   const RS = Math.max(8, Math.round(cfg.rs || 40));
   const jX = cfg.jX == null ? 2.5 : cfg.jX, jZ = cfg.jZ == null ? 2 : cfg.jZ;
   const jT = cfg.jT == null ? 0.35 : cfg.jT, jV = cfg.jV == null ? 1.6 : cfg.jV;
   const tvy = cfg.trailVy || [-2.6, 0.4], tl = cfg.trailLife || [0.5, 0.95], ts = cfg.trailSize || [1.35, 1.8];
-  for (let i = 0; i < n; i++) {
-    const center = lineCharCenter(L, i);
-    const burstAt = tFirst + i * cfg.gap, rise = cfg.rise, launchAt = burstAt - rise;
-    const rks = (cfg.rockets && cfg.rockets.length) ? cfg.rockets : [[-60 + (120 * (i + 0.5)) / n, 40]];
-    const rk = rks[i % rks.length];
-    const from = new THREE.Vector3(rk[0] + fr(-jX, jX), 0.6, rk[1] + fr(-jZ, jZ));
-    const sg = new ShellGeo();
-    for (let k = 0; k <= RS; k++) {
-      const u = k / RS, e = Math.pow(u, 1.65);                     // 先快后慢地爬升，临近爆点略微减速
-      const px = from.x + (center.x - from.x) * e, py = from.y + (center.y - from.y) * e, pz = from.z + (center.z - from.z) * e;
-      const t = launchAt + u * rise;
-      sg.spark(_v1.set(px, py, pz), 0, 0, 0, head, t, cfg.sparkHeadLife == null ? 0.26 : cfg.sparkHeadLife, cfg.sparkHeadSize == null ? 2.5 : cfg.sparkHeadSize, 0, 0, { ghosts: cfg.ghostsHead || 9, lag: 0.015 });
-      for (let j = 0; j < 3; j++) sg.spark(_v1.set(px + fr(-jT, jT), py + fr(-jT, jT), pz + fr(-jT, jT)), fr(-jV, jV), fr(tvy[0], tvy[1]), fr(-jV, jV), trail, t, fr(tl[0], tl[1]), fr(ts[0], ts[1]), 1.2, 2.0, { ghosts: 6, lag: 0.02, twinkle: 0.5 });
-    }
-    const pts = sg.build(); pts.renderOrder = 5; FW.add(pts);
-    shells.push({ pts, smokePts: null, burstT: burstAt, deathT: burstAt + (cfg.shellDeath == null ? 0.95 : cfg.shellDeath), flashed: true, center: center.clone(), A: L.colors[i].clone(), power: 1, id: shellCount++, digit: i, char: i, lineId: cfg.id });
-    // 爆开瞬间的放射状花心：与文字同一刻炸开，随后由飞散的火星接管、凝结成字
-    queueShell(burstAt, { type: 'chrys', palette: PALETTES[7], hero: false, scale: cfg.heartScale == null ? 0.6 : cfg.heartScale, center: center.clone(), forward: _FW_FWD, right: _FW_RIGHT });
+  const center = lineCharCenter(L, i);
+  const burstAt = tFirst + i * cfg.gap, rise = cfg.rise, launchAt = burstAt - rise;
+  const rks = (cfg.rockets && cfg.rockets.length) ? cfg.rockets : [[-60 + (120 * (i + 0.5)) / n, 40]];
+  const rk = rks[i % rks.length];
+  const from = new THREE.Vector3(rk[0] + fr(-jX, jX), 0.6, rk[1] + fr(-jZ, jZ));
+  const sg = new ShellGeo();
+  for (let k = 0; k <= RS; k++) {
+    const u = k / RS, e = Math.pow(u, 1.65);                     // 先快后慢地爬升，临近爆点略微减速
+    const px = from.x + (center.x - from.x) * e, py = from.y + (center.y - from.y) * e, pz = from.z + (center.z - from.z) * e;
+    const t = launchAt + u * rise;
+    sg.spark(_v1.set(px, py, pz), 0, 0, 0, head, t, cfg.sparkHeadLife == null ? 0.26 : cfg.sparkHeadLife, cfg.sparkHeadSize == null ? 2.5 : cfg.sparkHeadSize, 0, 0, { ghosts: cfg.ghostsHead || 9, lag: 0.015 });
+    for (let j = 0; j < 3; j++) sg.spark(_v1.set(px + fr(-jT, jT), py + fr(-jT, jT), pz + fr(-jT, jT)), fr(-jV, jV), fr(tvy[0], tvy[1]), fr(-jV, jV), trail, t, fr(tl[0], tl[1]), fr(ts[0], ts[1]), 1.2, 2.0, { ghosts: 6, lag: 0.02, twinkle: 0.5 });
   }
+  const pts = sg.build(); pts.renderOrder = 5; FW.add(pts);
+  shells.push({ pts, smokePts: null, burstT: burstAt, deathT: burstAt + (cfg.shellDeath == null ? 0.95 : cfg.shellDeath), flashed: true, center: center.clone(), A: L.colors[i].clone(), power: 1, id: shellCount++, digit: i, char: i, lineId: cfg.id });
+  // 爆开瞬间的放射状花心：与文字同一刻炸开，随后由飞散的火星接管、凝结成字
+  queueShell(burstAt, { type: 'chrys', palette: PALETTES[7], hero: false, scale: cfg.heartScale == null ? 0.6 : cfg.heartScale, center: center.clone(), forward: _FW_FWD, right: _FW_RIGHT });
+}
+function queueLineShells(L, tFirst) {
+  const n = L.chars.length;
+  for (let i = 0; i < n; i++) queueLineCharShells(L, tFirst, i);
 }
 
 // 全景压轴总谱：开场齐放 → “2027” 点亮（及自定义追加行）→ 三轮齐放高潮（约每 1.25s 一轮）→ 金色柳瀑收尾
@@ -2859,8 +2863,8 @@ let finaleQueue = [];
 function scheduleGrandFinale(t0) {
   for (const L of TL) L.mat.uniforms.uT0.value = L.t0;
   finaleQueue.length = 0;
-  // 文字礼花（按行、按字依次升空炸开；无文字版或关闭的行不排）
-  for (const L of TL) finaleQueue.push(() => queueLineShells(L, L.t0));
+  // 文字礼花（按行、按字依次升空炸开；无文字版或关闭的行不排）——每个字拆成一个独立任务，方便逐帧摊还
+  for (const L of TL) for (let ci = 0; ci < L.chars.length; ci++) finaleQueue.push(() => queueLineCharShells(L, L.t0, ci));
   const types = ['chrys', 'peony', 'willow', 'ring', 'palm', 'crackle', 'double', 'heart', 'chrys', 'peony'];
   // —— 第一轮（开场齐放）：抵达全景机位的瞬间铺满环幕
   const op = FWC.opening, nOpen = Math.max(0, Math.round(op.count));
@@ -2979,6 +2983,8 @@ function clearShells() {
 /* ---------- 10.3 自定义文字烟花（配置驱动）：默认 4 位数字 “2027”，支持 1~3 行自定义文字 ---------- */
 // 每行配置字段：text 文字 / x,y,z 位置 / width,height 大小 / start 相对全景时刻的起爆秒 / gap 字间隔 / rise 升空时长 /
 // font 字体 / colors 每字 HDR 颜色 / step 采样步距 / sizeLo~sizeHi 粒子大小 / narrowSx,narrowDx 竖屏收窄与平移 ...
+// 每行最多 24 个字（与 console/admin.html、console/server.py 的上限保持一致）
+const TEXT_MAX_CHARS = 24;
 const TL = [];   // 运行时文字行（仅创建启用且非空的行）
 function fwColor(arr) {
   const c = new THREE.Color();
@@ -3075,7 +3081,7 @@ function buildTextLines() {
   if (!CFG.text.enabled) return;
   (CFG.text.lines || []).forEach((cfg, li) => {
     if (cfg.enabled === false) return;
-    const chars = Array.from(String(cfg.text || '')).slice(0, 10);
+    const chars = Array.from(String(cfg.text || '')).slice(0, TEXT_MAX_CHARS);
     if (!chars.length) return;
     const cols = (Array.isArray(cfg.colors) && cfg.colors.length) ? cfg.colors : FW_DEFAULT_CONFIG.text.lines[0].colors;
     const colors = chars.map((_, i) => fwColor(cols[i % cols.length]));
@@ -3379,6 +3385,9 @@ if (mode === 'orbit') { controls.enabled = true; drone.visible = true; camera.fo
 const _q = new THREE.Quaternion(), _m4 = new THREE.Matrix4(), _right = new THREE.Vector3(), _up0 = new THREE.Vector3(), _fwd = new THREE.Vector3();
 const _camPos = new THREE.Vector3(), _camQuat = new THREE.Quaternion(), _euler = new THREE.Euler(), _pc = new THREE.Vector3();
 let fovSmooth = 84, lastNow = performance.now() / 1000, uiClock = 0, firstFrame = true, cinemaOn = false;
+let pullFovStart = 84, pullFovSet = false;          // 拉远起始 FOV（取穿越最后一帧实际值，避免速度/慢动作变化时出现视角跳变）
+let offlineExport = null;                           // 离线高清导出录制会话（激活时暂停实时 rAF 推进，由导出循环逐帧驱动）
+let previewRecord = null;                           // 当前管理台录制会话（离线完整录制或实时降级录制）
 const loadingEl = document.getElementById('loading');
 const baseSpeed = PATH_LEN / PATH_DURATION;
 
@@ -3460,26 +3469,36 @@ applyViewFit();
 function resetCycle(now) {
   clearShells();
   finalePlanned = false;
+  pullFovSet = false;
   for (const L of TL) L.mat.uniforms.uT0.value = L.t0;
   prewarm(now);
 }
 
-function animate() {
-  requestAnimationFrame(animate);
-  const now = performance.now() / 1000;
-  let dt = Math.min(now - lastNow, 0.05); lastNow = now;
-  speedSmooth = lerp(speedSmooth, paused ? speedSmooth : speedTarget, clamp(dt * 5, 0, 1));
-  const simDt = paused ? 0 : dt * speedSmooth;
-  simTime += simDt;
-  if (simTime >= CYCLE) { simTime -= CYCLE; resetCycle(simTime); }      // 一轮演出结束：回到起点重新穿梭
+// 单帧推进 + 渲染：实时预览和离线整轮录制共用同一套逻辑（离线模式用固定步长与精确模拟时间，帧与帧之间永远等间隔）
+function advanceAndRender(dt, opts) {
+  const offline = !!(opts && opts.offline);
+  const wallNow = offline ? (opts.time || 0) : performance.now() / 1000;
+  if (offline) {
+    simTime = opts.time;
+  } else {
+    speedSmooth = lerp(speedSmooth, paused ? speedSmooth : speedTarget, clamp(dt * 5, 0, 1));
+    const simDt = paused ? 0 : dt * speedSmooth;
+    simTime += simDt;
+    // 实时录制降级路径：播到一轮末尾时先定格在最后一帧，再自动停止并保存，不再无限循环录制
+    if (previewRecord && previewRecord.mode === 'realtime' && previewRecord.auto && simTime >= CYCLE) {
+      simTime = CYCLE - 0.0001; paused = true;
+      if (!previewRecord.stopping) { previewRecord.stopping = true; previewRecord.stopAfterFrame = true; }
+    } else if (simTime >= CYCLE) { simTime -= CYCLE; resetCycle(simTime); }      // 一轮演出结束：回到起点重新穿梭
+  }
   timeU.value = simTime;
 
   // —— 压轴排程：提前把全景环幕齐射与 2027 字样排成任务队列，并在随后每帧只建一小批（摊还建壳耗时，消灭长帧卡顿）
   if (!finalePlanned && simTime >= T_FAR - PULL_DUR * 0.82) { scheduleGrandFinale(T_FAR); finalePlanned = true; }
-  flushFinaleQueue(3.0);
+  if (offline) drainFinaleQueue(); else flushFinaleQueue(3.0);   // 离线导出不需要省 CPU，一次建完不影响输出帧时间
 
-  // 鼠标云台
-  mx = lerp(mx, tmx, clamp(dt * 3.5, 0, 1)); my = lerp(my, tmy, clamp(dt * 3.5, 0, 1));
+  // 鼠标云台（离线导出时固定为无偏移，避免录进鼠标带来的镜头抖动）
+  if (offline) { mx = 0; my = 0; tmx = 0; tmy = 0; }
+  else { mx = lerp(mx, tmx, clamp(dt * 3.5, 0, 1)); my = lerp(my, tmy, clamp(dt * 3.5, 0, 1)); }
 
   let hudSpeed = 0, spN = 0;
   // —— 相机
@@ -3488,6 +3507,7 @@ function animate() {
     const wantCinema = simTime >= WEAVE_DUR - 0.12;
     if (wantCinema !== cinemaOn) { cinemaOn = wantCinema; document.body.classList.toggle('cinema', cinemaOn); }
     if (weaving) {
+      pullFovSet = false;
       computeFPVTransform(simTime, _camPos, _camQuat, _right, _up0, true);
       camera.position.copy(_camPos);
       // 鼠标偏移（小幅 yaw / pitch）
@@ -3509,6 +3529,7 @@ function animate() {
       const dh00 = -(30 * u2 - 60 * u3 + 30 * u4);
       const dh10 = 1 - 18 * u2 + 32 * u3 - 15 * u4;
       const dh01 = -dh00;
+      if (!pullFovSet) { pullFovStart = fovSmooth; pullFovSet = true; }
       camera.position.set(
         _PULL_P0.x * h00 + PULL_TANGENT.x * h10 + FAR_POS.x * h01,
         _PULL_P0.y * h00 + PULL_TANGENT.y * h10 + FAR_POS.y * h01,
@@ -3516,7 +3537,14 @@ function animate() {
       // 云台：单调幂缓动 θ(u)=1-(1-u)^p（p 对齐穿越末段角速度；方向不一致时退回五次缓动 h01）
       const th = PULL_SPIN_P > 0 ? 1 - Math.pow(1 - u, PULL_SPIN_P) : h01;
       camera.quaternion.copy(_PULL_Q0).slerp(FAR_QUAT, th);
-      camera.fov = lerp(84, farFovDyn, h01); camera.updateProjectionMatrix();
+      // 鼠标偏移在拉远开头 0.35s 内平滑淡出，避免穿越→拉远切换那一下云台硬切
+      const mo = 1 - smoothstep(0, 0.35, u);
+      if (mo > 0.0005 && (Math.abs(mx) + Math.abs(my)) > 0.0005) {
+        _euler.set(-my * 0.10 * mo, -mx * 0.20 * mo, 0, 'YXZ');
+        _q.setFromEuler(_euler);
+        camera.quaternion.multiply(_q);
+      }
+      camera.fov = lerp(pullFovStart, farFovDyn, h01); camera.updateProjectionMatrix();
       fovSmooth = camera.fov;
       const spd = Math.hypot(
         _PULL_P0.x * dh00 + PULL_TANGENT.x * dh10 + FAR_POS.x * dh01,
@@ -3524,9 +3552,13 @@ function animate() {
         _PULL_P0.z * dh00 + PULL_TANGENT.z * dh10 + FAR_POS.z * dh01) / PULL_DUR;
       hudSpeed = spd; spN = clamp((spd - 14) / 14, 0, 1);
     } else {
-      // —— 全景定格：极缓慢的推近与微移，像电影收尾镜头
-      const hl = simTime - T_FAR, drift = clamp(hl / HOLD_DUR, 0, 1);
-      camera.position.set(FAR_POS.x + Math.sin(hl * 0.22) * 1.8, FAR_POS.y + drift * 3.4, FAR_POS.z - drift * 7.0);
+      // —— 全景定格：极缓慢的推近与微移，像电影收尾镜头。
+      //    位移/摆动都用三次及以上缓入（起点速度、加速度为 0），接住拉远末段的零速度，避免“定格那一下”顿挫。
+      pullFovSet = false;
+      const hl = simTime - T_FAR, du = clamp(hl / HOLD_DUR, 0, 1);
+      const drift = du * du * du * (du * (du * 6 - 15) + 10);           // smootherstep：u=0 处一、二阶导都为 0
+      const swayIn = smoothstep(0, 2.6, hl);                            // 左右微摆也从 0 速度缓入
+      camera.position.set(FAR_POS.x + Math.sin(hl * 0.22) * 1.8 * swayIn, FAR_POS.y + drift * 3.4, FAR_POS.z - drift * 7.0);
       camera.quaternion.copy(FAR_QUAT);
       camera.fov = farFovDyn; camera.updateProjectionMatrix(); fovSmooth = farFovDyn;
       hudSpeed = 0; spN = 0;
@@ -3541,21 +3573,21 @@ function animate() {
     camera.lookAt(_camPos.x + _fwd.x * 4.4, _camPos.y + _fwd.y * 4.4 + 0.4, _camPos.z + _fwd.z * 4.4);
     fovSmooth = lerp(fovSmooth, 64, clamp(dt * 3, 0, 1)); camera.fov = fovSmooth; camera.updateProjectionMatrix();
     // 旋翼高速旋转
-    const spin = now * 42;
+    const spin = wallNow * 42;
     propDiscs.forEach((d, i) => { d.rotation.y = spin * (i % 2 ? 1 : -1); });
   } else {
     controls.update();
     // 环视模式下无人机继续沿航线飞行
     computeFPVTransform(simTime, _camPos, _camQuat, _right, _up0, false);
     drone.position.copy(_camPos); drone.quaternion.copy(_camQuat);
-    propDiscs.forEach((d, i) => { d.rotation.y = now * 42 * (i % 2 ? 1 : -1); });
+    propDiscs.forEach((d, i) => { d.rotation.y = wallNow * 42 * (i % 2 ? 1 : -1); });
   }
   // 拉远 / 全景阶段换下穿越机 HUD 的视觉语言（准星淡出），回到纯电影画面
   if (mode === 'chase') { hudSpeed = baseSpeed * speedSmooth; spN = 0.25; }
   if (mode === 'orbit') { hudSpeed = baseSpeed * speedSmooth; spN = 0; }
 
   // —— 烟花排程 / 更新
-  if (!paused) { updateScheduler(simTime); }
+  if (offline) updateScheduler(simTime); else if (!paused) updateScheduler(simTime);
   for (let i = shells.length - 1; i >= 0; i--) {
     const sh = shells[i];
     if (!sh.flashed && simTime >= sh.burstT) {
@@ -3586,22 +3618,43 @@ function animate() {
   // 月亮位置相对相机保持极远（防止穿帮）：固定在世界即可（天空球半径 1000，相机活动半径 <160）
   composer.render(dt);
 
-  // —— HUD（约 10Hz 刷新）
-  uiClock += dt;
-  if (uiClock > 0.08) {
-    uiClock = 0;
-    const tm = simTime;
-    ui.spd.textContent = Math.round((paused ? 0 : hudSpeed) * 3.6);
-    ui.alt.textContent = Math.max(0, camera.position.y).toFixed(0);
-    const ff = samplePath(simTime).fwd; ui.hdg.textContent = String(Math.round((Math.atan2(ff.x, -ff.z) * 180 / Math.PI + 360) % 360)).padStart(3, '0');
-    const bat = 8 + 92 * (1 - tm / CYCLE); ui.bat.style.width = bat.toFixed(0) + '%'; ui.batTxt.textContent = Math.round(bat) + '%';
-    ui.tCur.textContent = tm.toFixed(1).padStart(4, '0');
-    ui.tFill.style.width = (tm / CYCLE * 100).toFixed(2) + '%'; ui.tKnob.style.left = (tm / CYCLE * 100).toFixed(2) + '%';
+  if (!offline && previewRecord && previewRecord.stopAfterFrame) {
+    previewRecord.stopAfterFrame = false;
+    fwStopRecord();
   }
-  if (firstFrame) {
-    firstFrame = false;
-    setTimeout(() => { loadingEl.classList.add('done'); setTimeout(() => loadingEl.classList.add('gone'), 560); }, 300);
+  // 实时降级录制也把“当前演出进度”同步给管理台按钮（离线路径由导出循环直接同步）
+  if (!offline && previewRecord && previewRecord.mode === 'realtime' && previewRecord.phase === 'recording') {
+    previewRecord.elapsedMs = Math.min(1000 * (previewRecord.durationSec || CYCLE), Math.round(simTime * 1000));
+    const nowMs = performance.now();
+    if (nowMs - (previewRecord.lastPostT || 0) > 250) { previewRecord.lastPostT = nowMs; fwPostState(); }
   }
+
+  // —— HUD（约 10Hz 刷新；离线导出不需要刷 DOM）
+  if (!offline) {
+    uiClock += dt;
+    if (uiClock > 0.08) {
+      uiClock = 0;
+      const tm = simTime;
+      ui.spd.textContent = Math.round((paused ? 0 : hudSpeed) * 3.6);
+      ui.alt.textContent = Math.max(0, camera.position.y).toFixed(0);
+      const ff = samplePath(simTime).fwd; ui.hdg.textContent = String(Math.round((Math.atan2(ff.x, -ff.z) * 180 / Math.PI + 360) % 360)).padStart(3, '0');
+      const bat = 8 + 92 * (1 - tm / CYCLE); ui.bat.style.width = bat.toFixed(0) + '%'; ui.batTxt.textContent = Math.round(bat) + '%';
+      ui.tCur.textContent = tm.toFixed(1).padStart(4, '0');
+      ui.tFill.style.width = (tm / CYCLE * 100).toFixed(2) + '%'; ui.tKnob.style.left = (tm / CYCLE * 100).toFixed(2) + '%';
+    }
+    if (firstFrame) {
+      firstFrame = false;
+      setTimeout(() => { loadingEl.classList.add('done'); setTimeout(() => loadingEl.classList.add('gone'), 560); }, 300);
+    }
+  }
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (offlineExport) return;              // 离线整轮导出进行中：由导出循环逐帧调用 advanceAndRender
+  const now = performance.now() / 1000;
+  const dt = Math.min(now - lastNow, 0.05); lastNow = now;
+  advanceAndRender(dt, null);
 }
 
 prewarm(simTime);
@@ -3623,7 +3676,7 @@ window.__CASTLE__ = {
   get time() { return simTime; }, set time(v) { simTime = v; timeU.value = v; },
   pause(v = true) { paused = v; }, setMode, triggerFinale,
   path(t) { const s = samplePath(t); return { x: s.pos.x, y: s.pos.y, z: s.pos.z, fx: s.fwd.x, fy: s.fwd.y, fz: s.fwd.z, roll: s.roll }; },
-  seek(t) { simTime = t; timeU.value = t; clearShells(); finalePlanned = false; for (const L of TL) L.mat.uniforms.uT0.value = L.t0; prewarm(t); if (t >= T_FAR - PULL_DUR * 0.82) { scheduleGrandFinale(T_FAR); finalePlanned = true; drainFinaleQueue(); } },
+  seek(t) { simTime = t; timeU.value = t; pullFovSet = false; clearShells(); finalePlanned = false; for (const L of TL) L.mat.uniforms.uT0.value = L.t0; prewarm(t); if (t >= T_FAR - PULL_DUR * 0.82) { scheduleGrandFinale(T_FAR); finalePlanned = true; drainFinaleQueue(); } },
   info() { return { shells: shells.length, pathLen: PATH_LEN, duration: PATH_DURATION, cycle: CYCLE, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; }
 };
 
@@ -3631,7 +3684,6 @@ window.__CASTLE__ = {
    16. 管理台预览联动：去掉界面 / 高清截图 / 录视频（postMessage）
    ========================================================================= */
 let previewParentOrigin = '*';
-let previewRecord = null;
 
 function fwTimeStamp() {
   const d = new Date(), p = n => String(n).padStart(2, '0');
@@ -3643,11 +3695,15 @@ function fwSetUiHidden(hidden) {
 }
 function fwPostState(extra) {
   if (window.parent === window) return;
+  const rec = previewRecord;
   const msg = Object.assign({
     type: 'fireworks-preview-state',
     uiHidden: document.body.classList.contains('ui-hidden'),
-    recording: !!(previewRecord && previewRecord.recorder && previewRecord.recorder.state !== 'inactive'),
-    elapsedMs: previewRecord ? Math.max(0, Math.round(performance.now() - previewRecord.t0)) : 0
+    recording: !!rec,
+    phase: rec ? (rec.phase || 'recording') : '',
+    elapsedMs: rec ? Math.max(0, Math.round(rec.elapsedMs == null ? (performance.now() - rec.t0) : rec.elapsedMs)) : 0,
+    totalMs: rec ? Math.round((rec.durationSec || CYCLE) * 1000) : 0,
+    progress: (rec && rec.durationSec) ? clamp((rec.elapsedMs || 0) / (rec.durationSec * 1000), 0, 1) : 0
   }, extra || {});
   try { window.parent.postMessage(msg, previewParentOrigin || '*'); } catch (e) {}
 }
@@ -3706,7 +3762,7 @@ function fwEndExport() {
   layoutScene();
 }
 async function fwCaptureShot() {
-  if (previewRecord || previewExport) { fwPostState({ error: previewRecord ? '正在录视频，先停止录制再截图' : '正在处理上一张截图，请稍候' }); return; }
+  if (previewRecord || previewExport) { fwPostState({ error: previewRecord ? '正在录制完整演出，完成后即可截图' : '正在处理上一张截图，请稍候' }); return; }
   try {
     const sz = fwExportSize(2560);
     fwBeginExport(sz.w, sz.h);
@@ -3735,54 +3791,211 @@ function fwPickRecMime() {
   }
   return { mime: '', ext: 'webm' };
 }
-function fwStartRecord() {
-  if (previewRecord || previewExport) return;
-  if (!window.MediaRecorder || !canvas.captureStream) {
-    fwPostState({ error: '当前浏览器不支持网页录制，请使用新版 Chrome / Edge' });
-    return;
+// 录制完成后回到起始状态继续实时循环预览
+function fwResetPreviewPlayback() {
+  paused = false; slowmo = false; speedTarget = 1; speedSmooth = 1;
+  if (ui.btnPause) { ui.btnPause.dataset.on = '0'; ui.btnPause.textContent = '暂停'; }
+  if (ui.btnSlow) ui.btnSlow.dataset.on = '0';
+  mx = 0; my = 0; tmx = 0; tmy = 0;
+  fovSmooth = 84; pullFovSet = false; uiClock = 0;
+  simTime = 0; timeU.value = 0;
+  clearShells(); finalePlanned = false;
+  for (const L of TL) L.mat.uniforms.uT0.value = L.t0;
+  prewarm(0); updateFlashes(0);
+  lastNow = performance.now() / 1000;
+}
+function fwCleanupExport(rec) {
+  if (!rec) return;
+  if (offlineExport === rec) offlineExport = null;
+  if (!rec.beganExport) { document.body.classList.remove('recording-export'); return; }
+  rec.beganExport = false;
+  if (previewExport) { try { fwEndExport(); } catch (e) {} }
+  document.body.classList.remove('recording-export');
+  fwResetPreviewPlayback();
+}
+function fwCleanupRealtime(rec) {
+  if (!rec) return;
+  try { if (rec.stream) rec.stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} }); } catch (e) {}
+  fwCleanupExport(rec);
+}
+// 优先走离线逐帧渲染 + WebCodecs 编码：不依赖实时性能，输出固定 60fps 等间隔帧，彻底杜绝录制卡顿/跳帧
+async function fwPickEncoderConfig(w, h, fps) {
+  if (typeof VideoEncoder === 'undefined') return null;
+  const codecs = ['avc1.64002a', 'avc1.4d002a', 'avc1.42002a', 'avc1.640028', 'avc1.4d0028'];
+  for (const hw of ['prefer-hardware', 'no-preference', 'prefer-software']) {
+    for (const codec of codecs) {
+      const cfg = { codec: codec, width: w, height: h, bitrate: 14000000, framerate: fps, latencyMode: 'realtime', avc: { format: 'avc' } };
+      if (hw !== 'no-preference') cfg.hardwareAcceleration = hw;
+      try {
+        const r = await VideoEncoder.isConfigSupported(cfg);
+        if (r && r.supported) return cfg;
+      } catch (e) {}
+    }
   }
-  const sz = fwExportSize(1920);
+  return null;
+}
+async function fwRunOfflineRecord(rec, muxerMod) {
+  const fps = rec.fps, w = rec.size.w, h = rec.size.h;
+  const cfg = await fwPickEncoderConfig(w, h, fps);
+  if (!cfg || !muxerMod || !muxerMod.Muxer || !muxerMod.ArrayBufferTarget) return false;
+  let encoder = null, muxer = null, target = null, encErr = null;
+  try {
+    rec.mode = 'offline'; rec.phase = 'starting';
+    offlineExport = rec;
+    fwBeginExport(w, h); rec.beganExport = true;
+    document.body.classList.add('recording-export');
+    // 固定从演出起点 t=0 开始走完整一轮：固定步长推进，不受机器实时帧率/掉帧影响
+    paused = false; slowmo = false; speedTarget = 1; speedSmooth = 1;
+    mx = 0; my = 0; tmx = 0; tmy = 0;
+    fovSmooth = 84; pullFovSet = false; uiClock = 0;
+    clearShells(); finalePlanned = false;
+    for (const L of TL) L.mat.uniforms.uT0.value = L.t0;
+    simTime = 0; timeU.value = 0; prewarm(0); updateFlashes(0);
+
+    const Muxer = muxerMod.Muxer, ArrayBufferTarget = muxerMod.ArrayBufferTarget;
+    target = new ArrayBufferTarget();
+    muxer = new Muxer({
+      target: target,
+      video: { codec: 'avc', width: w, height: h },
+      fastStart: 'in-memory',
+      firstTimestampBehavior: 'offset'
+    });
+    encoder = new VideoEncoder({
+      output: (chunk, meta) => { try { muxer.addVideoChunk(chunk, meta); } catch (e) { encErr = e; } },
+      error: (e) => { encErr = e; }
+    });
+    rec.encoder = encoder; rec.muxer = muxer; rec.target = target;
+    encoder.configure(cfg);
+    if (encErr) throw encErr;
+
+    const N = Math.max(1, Math.ceil(rec.durationSec * fps - 1e-6));
+    rec.totalFrames = N;
+    rec.phase = 'recording';
+    fwPostState();
+    let lastPost = 0;
+    for (let i = 0; i < N; i++) {
+      if (encErr) throw encErr;
+      const t = i / fps;
+      advanceAndRender(1 / fps, { offline: true, time: t });
+      rec.elapsedMs = Math.round(t * 1000);
+      rec.frameIndex = i;
+      const frame = new VideoFrame(canvas, { timestamp: Math.round(i * 1000000 / fps), duration: Math.round(1000000 / fps) });
+      try { encoder.encode(frame, { keyFrame: (i % (fps * 2)) === 0 }); } finally { frame.close(); }
+      const nowMs = performance.now();
+      if (nowMs - lastPost > 200) { lastPost = nowMs; fwPostState(); }
+      if (encoder.encodeQueueSize > 8) {
+        while (encoder.encodeQueueSize > 4 && !encErr) await new Promise(r => setTimeout(r, 0));
+      }
+      if ((i & 3) === 3) await new Promise(r => setTimeout(r, 0));
+    }
+    rec.phase = 'finalizing'; rec.elapsedMs = Math.round(rec.durationSec * 1000);
+    fwPostState();
+    await encoder.flush();
+    if (encErr) throw encErr;
+    muxer.finalize();
+    const buffer = target.buffer;
+    const blob = new Blob([buffer], { type: 'video/mp4' });
+    try { encoder.close(); } catch (e) {}
+    rec.encoder = null;
+    const durationMs = Math.round(rec.durationSec * 1000);
+    fwCleanupExport(rec);
+    previewRecord = null;
+    if (!blob.size) { fwPostState({ error: '录制结果为空，请重试' }); return true; }
+    fwPostMedia('video', blob, 'fireworks-video-' + fwTimeStamp() + '.mp4', w, h, { durationMs: durationMs, fullCycle: true, fps: fps, frames: N });
+    fwPostState({ done: 'record' });
+    return true;
+  } catch (e) {
+    try { if (encoder && encoder.state !== 'closed') encoder.close(); } catch (e2) {}
+    fwCleanupExport(rec);
+    if (previewRecord === rec) previewRecord = null;
+    fwPostState({ error: '录制失败：' + (e && e.message ? e.message : String(e)) });
+    return true;
+  }
+}
+// 浏览器不支持 WebCodecs H.264 时的降级路径：实时录制，但仍在播完整一轮后自动停止保存
+function fwStartRealtimeAutoRecord(rec) {
   let stream = null;
   try {
-    fwBeginExport(sz.w, sz.h);
+    rec.mode = 'realtime'; rec.auto = true; rec.phase = 'starting';
+    offlineExport = null;
+    fwBeginExport(rec.size.w, rec.size.h); rec.beganExport = true;
+    document.body.classList.add('recording-export');
+    paused = false; slowmo = false; speedTarget = 1; speedSmooth = 1;
+    mx = 0; my = 0; tmx = 0; tmy = 0;
+    fovSmooth = 84; pullFovSet = false; uiClock = 0;
+    clearShells(); finalePlanned = false;
+    for (const L of TL) L.mat.uniforms.uT0.value = L.t0;
+    simTime = 0; timeU.value = 0; prewarm(0); updateFlashes(0); lastNow = performance.now() / 1000;
     stream = canvas.captureStream(60);
     const pick = fwPickRecMime();
-    const opts = { videoBitsPerSecond: 12000000 };
+    const opts = { videoBitsPerSecond: 14000000 };
     if (pick.mime) opts.mimeType = pick.mime;
     const recorder = new MediaRecorder(stream, opts);
-    const rec = { recorder: recorder, stream: stream, chunks: [], t0: performance.now(), mime: recorder.mimeType || pick.mime || 'video/webm', ext: pick.ext, size: sz };
-    previewRecord = rec;
+    rec.recorder = recorder; rec.stream = stream; rec.chunks = []; rec.t0 = performance.now();
+    rec.mime = recorder.mimeType || pick.mime || 'video/webm'; rec.ext = pick.ext;
     recorder.ondataavailable = e => { if (e.data && e.data.size) rec.chunks.push(e.data); };
-    recorder.onerror = e => fwFinishRecord(rec, true, (e && e.error && e.error.message) || '录制过程出错');
-    recorder.onstop = () => fwFinishRecord(rec, false);
+    recorder.onerror = e => fwFinishRealtimeRecord(rec, true, (e && e.error && e.error.message) || '录制过程出错');
+    recorder.onstop = () => fwFinishRealtimeRecord(rec, false);
     recorder.start(1000);
+    rec.phase = 'recording';
     fwPostState();
   } catch (e) {
-    try { if (stream) stream.getTracks().forEach(t => t.stop()); } catch (e2) {}
-    previewRecord = null;
-    if (previewExport) fwEndExport();
+    try { if (stream) stream.getTracks().forEach(t => { try { t.stop(); } catch (e2) {} }); } catch (e2) {}
+    fwCleanupRealtime(rec);
+    if (previewRecord === rec) previewRecord = null;
     fwPostState({ error: '录制启动失败：' + (e && e.message ? e.message : String(e)) });
   }
 }
+async function fwStartRecord() {
+  if (previewRecord || previewExport) return;
+  const sz = fwExportSize(1920);
+  const rec = { mode: 'pending', phase: 'starting', t0: performance.now(), durationSec: CYCLE, elapsedMs: 0, size: sz, fps: 60, chunks: [] };
+  previewRecord = rec;
+  fwPostState();
+  let muxerMod = null;
+  if (typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined') {
+    try { muxerMod = await import('./vendor/mp4-muxer.mjs'); } catch (e) { muxerMod = null; }
+  }
+  if (previewRecord !== rec) return;
+  if (muxerMod) {
+    try {
+      const handled = await fwRunOfflineRecord(rec, muxerMod);
+      if (handled) return;
+    } catch (e) {
+      try { fwCleanupExport(rec); } catch (e2) {}
+      if (previewRecord === rec) previewRecord = null;
+      fwPostState({ error: '录制失败：' + (e && e.message ? e.message : String(e)) });
+      return;
+    }
+  }
+  if (previewRecord !== rec) return;
+  if (!window.MediaRecorder || !canvas.captureStream) {
+    previewRecord = null;
+    fwPostState({ error: '当前浏览器不支持网页录制，请使用新版 Chrome / Edge' });
+    return;
+  }
+  fwStartRealtimeAutoRecord(rec);
+}
 function fwStopRecord() {
-  if (!previewRecord) return;
   const rec = previewRecord;
+  if (!rec) return;
+  // 完整录制的离线渲染不提供中途停止；实时降级路径仍允许提前停止（内部/调试用）
+  if (rec.mode !== 'realtime' || !rec.recorder) return;
   try {
     if (rec.recorder.state !== 'inactive') rec.recorder.stop();
-  } catch (e) { fwFinishRecord(rec, true, '停止录制失败：' + (e && e.message ? e.message : String(e))); }
+  } catch (e) { fwFinishRealtimeRecord(rec, true, '停止录制失败：' + (e && e.message ? e.message : String(e))); }
 }
-function fwFinishRecord(rec, failed, errMsg) {
+function fwFinishRealtimeRecord(rec, failed, errMsg) {
   if (rec !== previewRecord) return;
   previewRecord = null;
-  try { rec.stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} }); } catch (e) {}
-  fwEndExport();
-  const durationMs = Math.round(performance.now() - rec.t0);
+  fwCleanupRealtime(rec);
+  const durationMs = Math.round(rec.durationSec * 1000);
   if (failed) { fwPostState({ error: errMsg || '录制失败' }); return; }
   const type = (rec.mime || 'video/webm').split(';')[0] || 'video/webm';
   const blob = new Blob(rec.chunks, { type: type });
   if (!blob.size) { fwPostState({ error: '没有录到画面，请重试' }); return; }
   const filename = 'fireworks-video-' + fwTimeStamp() + '.' + rec.ext;
-  fwPostMedia('video', blob, filename, rec.size.w, rec.size.h, { durationMs: durationMs });
+  fwPostMedia('video', blob, filename, rec.size.w, rec.size.h, { durationMs: durationMs, fullCycle: true });
   fwPostState({ done: 'record' });
 }
 Object.assign(window.__CASTLE__, {
