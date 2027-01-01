@@ -9,7 +9,7 @@
         "text": "2027",
         "x": 0, "y": 160, "z": -62,
         "width": 236, "height": 60,
-        "start": 1.45, "gap": 0.46, "rise": 1.42,
+        "start": 1.45, "mode": "volley", "gap": 0.46, "rise": 1.42,
         "font": "900 258px \"Times New Roman\", Georgia, \"Noto Serif SC\", serif",
         "strokeW": 0, "step": 3, "sizeLo": 0.95, "sizeHi": 1.65,
         "colors": [[3.5, 2.1, 0.8], [3.4, 0.85, 1.9], [0.85, 2.2, 3.3], [3.8, 1.8, 0.55]],

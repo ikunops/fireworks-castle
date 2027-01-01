@@ -100,6 +100,13 @@ button{cursor:pointer}
 
 .miniChk{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mut);cursor:pointer}
 .miniChk input{accent-color:#ffb45e;width:15px;height:15px}
+.modeSeg{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+.modeSeg .seg{display:inline-flex;background:rgba(5,9,22,.55);border:1px solid var(--line);border-radius:10px;padding:3px;gap:3px}
+.modeSeg .segBtn{border:0;background:transparent;color:var(--mut);font:inherit;font-size:12.5px;padding:6px 11px;border-radius:7px;cursor:pointer;transition:.15s;white-space:nowrap}
+.modeSeg .segBtn:hover{color:#fff}
+.modeSeg .segBtn.on{background:linear-gradient(90deg,rgba(255,180,94,.28),rgba(255,127,178,.24));color:var(--gold);font-weight:700;box-shadow:inset 0 0 0 1px rgba(255,190,110,.38)}
+.modeSeg .modeTip{font-size:11.5px;color:var(--mut);flex:1;min-width:180px}
+.fld input:disabled{opacity:.55;cursor:not-allowed}
 
 .row2{display:grid;grid-template-columns:minmax(170px,1fr) minmax(210px,1.05fr);gap:14px 20px;align-items:start;margin-bottom:12px}
 .fld{display:flex;flex-direction:column;gap:5px;min-width:0}
@@ -370,7 +377,23 @@ function setBright(arr, b) {
 
 /* ---------- 多行文字：出场顺序与自动排时间 ---------- */
 const LINE_GAP = 0.46;              // 上一行最后一个字炸开后，下一行第一发礼花再等多久（秒）
+const TEXT_VOLLEY_SPAN = 0.9;       // 一轮齐放：整行从第一个字到最后一个字炸开的总跨度（秒，与网页/服务端一致）
 function textCharCount(ln) { return Array.from(String((ln && ln.text) || '')).length; }
+function lineMode(ln) {
+  const s = String((ln && ln.mode) || '').toLowerCase();
+  return (s === 'custom' || s === 'sequence' || s === 'manual' || s === 'free' || s === '逐字' || s === '逐字自调' || s === '自调') ? 'custom' : 'volley';
+}
+function lineGapEff(ln) {
+  const n = textCharCount(ln);
+  if (n <= 1) return 0;
+  return lineMode(ln) === 'volley' ? TEXT_VOLLEY_SPAN / (n - 1) : (Number(ln.gap) || 0.4);
+}
+// 这一行从第一个字到最后一个字炸开的总时长：齐放固定约0.9s；逐字自调= (字数-1)×字间间隔
+function lineBurstSpan(ln) {
+  const n = textCharCount(ln);
+  if (n <= 1) return 0;
+  return (n - 1) * lineGapEff(ln);
+}
 function activeLineIdxs() {
   return cfg.text.lines.map((ln, i) => ({ ln: ln, i: i }))
     .filter(o => o.ln.enabled !== false && textCharCount(o.ln) > 0).map(o => o.i);
@@ -392,7 +415,7 @@ function reflowLineStarts(seq) {
   lines[order[0]].start = r2(cur);
   for (let k = 1; k < order.length; k++) {
     const prev = lines[order[k - 1]], ln = lines[order[k]];
-    const span = Math.max(0, textCharCount(prev) - 1) * Number(prev.gap || 0.4);
+    const span = lineBurstSpan(prev);
     cur = Math.min(60, cur + span + LINE_GAP);
     ln.start = r2(cur);
   }
@@ -685,6 +708,7 @@ function fld(label, path, val, opt) {
   const attrs = [];
   if (opt.attrs) attrs.push(opt.attrs);
   if (opt.cls) attrs.push('class="' + opt.cls + '"');
+  if (opt.disabled) attrs.push('disabled');
   if (opt.title) attrs.push('title="' + esc(opt.title) + '"');
   return '<label class="fld"><span>' + label + '</span><input type="' + (opt.type || 'number') + '" data-path="' + path + '" value="' + esc(val) + '" ' + attrs.join(' ') + '></label>';
 }
@@ -728,13 +752,16 @@ function renderText() {
 
 function renderLine(ln, i) {
   const chars = Array.from(ln.text || '').length;
+  const mode = lineMode(ln);
+  const gapEff = lineGapEff(ln);
+  const gapVal = mode === 'volley' ? Number(gapEff.toFixed(3)) : ln.gap;
   const canDel = cfg.text.lines.length > 1;
   const lineKey = ln.id || ('line_' + i);
   if (lineOpen[lineKey] === undefined) lineOpen[lineKey] = (i === 0);
   const isOpen = lineOpen[lineKey] !== false;
   return '<article class="card line ' + (ln.enabled === false ? 'off' : '') + (isOpen ? '' : ' collapsed') + '" data-line="' + i + '">' +
     '<div class="card-h" data-action="toggleLine" data-idx="' + i + '" title="点击这一行标题栏折叠 / 展开"><div class="ltitle" role="button" tabindex="0" aria-expanded="' + isOpen + '" title="点击折叠 / 展开这一行"><span class="badge">第 ' + (i + 1) + ' 行</span><h2 class="ltxt">' + esc(ln.text) + '</h2>' +
-    '<small><span class="lcnt">' + chars + '</span> 个字 · <span class="lcnt">' + chars + '</span> 发礼花</small></div>' +
+    '<small><span class="lcnt">' + chars + '</span> 个字 · <span class="lcnt">' + chars + '</span> 发礼花 · <span class="lmode" style="color:var(--gold)">' + (mode === 'volley' ? '一轮齐放' : '逐字自调') + '</span></small></div>' +
     '<div class="hactions"><label class="miniChk"><input type="checkbox" data-path="text.lines.' + i + '.enabled" ' + (ln.enabled !== false ? 'checked' : '') + '> 启用</label>' +
     '<button class="iconbtn line-toggle" type="button" data-action="toggleLine" data-idx="' + i + '" title="' + (isOpen ? '折叠这一行' : '展开这一行') + '" aria-expanded="' + isOpen + '">' + (isOpen ? '▾' : '▸') + '</button>' +
     (canDel ? '<button class="iconbtn danger" data-action="delLine" data-idx="' + i + '" title="删除这一行">✕</button>' : '') + '</div></div>' +
@@ -758,10 +785,18 @@ function renderLine(ln, i) {
         fld('粒子大小 上限', 'text.lines.' + i + '.sizeHi', ln.sizeHi, { attrs: 'min="0.1" max="6" step="0.01"' }) +
         fld('爆心花心大小', 'text.lines.' + i + '.heartScale', ln.heartScale, { attrs: 'min="0.05" max="1.2" step="0.01"', title: '每个字炸开瞬间那朵放射礼花的相对大小' }) +
       '</div><div class="note">每字占格 = min(W ÷ 字数, H)：W、H 任何一个偏小都会等比缩小，不会再被横向压扁或纵向拉长；想放大整行就同时调大 W 与 H（字数多时 W 会自动加宽到 560）。</div></div>' +
-      '<div class="grp"><h3>出场节奏 <small>时间均相对“抵达全景机位”那一刻；多行可直接用“出场顺序”自动排</small></h3><div class="grid4">' +
+      '<div class="grp"><h3>出场节奏 <small>时间均相对“抵达全景机位”那一刻；多行可直接用“出场顺序”自动排</small></h3>' +
+        '<div class="modeSeg">' +
+          '<div class="seg" role="group" aria-label="这一行的燃放方式">' +
+            '<button type="button" class="segBtn' + (mode === 'volley' ? ' on' : '') + '" data-action="setLineMode" data-idx="' + i + '" data-mode="volley">一轮齐放（默认）</button>' +
+            '<button type="button" class="segBtn' + (mode === 'custom' ? ' on' : '') + '" data-action="setLineMode" data-idx="' + i + '" data-mode="custom">逐字自调</button>' +
+          '</div>' +
+          '<span class="modeTip">' + (mode === 'volley' ? '整行所有字压缩在约 0.9 秒内先后炸开，一起停留约 12 秒再淡出（字多也不会前面散了后面才出）' : '保留原来的逐字依次炸开，按下方“字间间隔”手动调整；每个字亮约 8.4 秒') + '</span>' +
+        '</div>' +
+        '<div class="grid4">' +
         '<label class="fld"><span>出场顺序 <small>多行时谁先放</small></span><select data-order-line="' + i + '"></select></label>' +
         fld('起始秒', 'text.lines.' + i + '.start', ln.start, { attrs: 'min="0" max="60" step="0.01"', title: '这一行第一发礼花爆开的时刻（秒）；改上面的“出场顺序”会自动重排，也可在这里手动微调' }) +
-        fld('字间间隔 s', 'text.lines.' + i + '.gap', ln.gap, { attrs: 'min="0.08" max="1.5" step="0.01"', title: '相邻两个字依次炸开的间隔' }) +
+        fld(mode === 'volley' ? '字间间隔（自动）' : '字间间隔 s', 'text.lines.' + i + '.gap', gapVal, { attrs: 'min="0.08" max="1.5" step="0.01"', disabled: mode === 'volley', title: mode === 'volley' ? '一轮齐放会自动把整行所有字压缩在约 0.9 秒内依次炸开，无需手动设置；切到“逐字自调”后可手动调整' : '相邻两个字依次炸开的间隔' }) +
         fld('升空时长 s', 'text.lines.' + i + '.rise', ln.rise, { attrs: 'min="0.5" max="3" step="0.01"', title: '礼花从湖面升到爆点的耗时' }) +
       '</div></div>' +
       '<div class="grp"><h3>手机竖屏自适应 <small>竖屏时这一行横向收窄与左右平移</small></h3><div class="grid4">' +
@@ -1010,6 +1045,8 @@ function afterPathChange(el, p, v) {
       const chars = Array.from(ln.text || '').length;
       const t = card.querySelector('.ltxt'); if (t) t.textContent = ln.text || '（空）';
       card.querySelectorAll('.lcnt').forEach(x => x.textContent = chars);
+      const gi = card.querySelector('input[data-path="text.lines.' + i + '.gap"]');
+      if (gi && lineMode(ln) === 'volley') gi.value = Number(lineGapEff(ln).toFixed(3));
     }
     // 文本长度变化会改变这一行占用的节奏时长：按当前出场顺序重排后续行的起始秒，避免多行叠在一起
     reflowLineStarts(); syncLineTimingUI();
@@ -1035,15 +1072,23 @@ document.addEventListener('click', async e => {
   try {
     if (act === 'save') { await saveConfig(); }
     else if (act === 'logout') { await api('/api/logout', { method: 'POST', body: '{}' }); cfg = null; showLogin(); }
+    else if (act === 'setLineMode') {
+      const ln = cfg.text.lines[idx]; if (!ln) return;
+      const m = btn.dataset.mode === 'custom' ? 'custom' : 'volley';
+      if (lineMode(ln) === m) return;
+      ln.mode = m;
+      reflowLineStarts();
+      renderText(); afterAnyChange();
+      toast('第 ' + (idx + 1) + ' 行已切换为「' + (m === 'volley' ? '一轮齐放' : '逐字自调') + '」' + (m === 'volley' ? '：整行约 0.9 秒内一起点亮，停留约 12 秒' : '：按字间间隔依次炸开'));
+    }
     else if (act === 'addLine') {
       if (cfg.text.lines.length >= 3) return;
       const prev = cfg.text.lines[cfg.text.lines.length - 1];
-      const prevLen = Array.from(prev.text || '').length || 1;
-      const start = Math.min(60, Number((prev.start + (prevLen - 1) * prev.gap + LINE_GAP).toFixed(2)));
+      const start = Math.min(60, Number((prev.start + lineBurstSpan(prev) + LINE_GAP).toFixed(2)));
       const newId = 'line' + (cfg.text.lines.length + 1);
       cfg.text.lines.push({
         id: newId, enabled: true, text: '新年快乐',
-        x: 0, y: 210, z: -62, width: 150, height: 36, start: start, gap: 0.4, rise: 1.15,
+        x: 0, y: 210, z: -62, width: 150, height: 36, start: start, mode: 'volley', gap: 0.4, rise: 1.15,
         font: 'bold 250px "SimSun", "Songti SC", "STSong", "Noto Serif SC", serif', strokeW: 0, step: 2, sizeLo: 0.5, sizeHi: 0.86,
         colors: [[1.4, 3.4, 2.4], [3.3, 1.4, 3.4], [3.6, 2.7, 1.1], [1.0, 2.7, 3.8]],
         rockets: [[-70, 20], [-24, 52], [24, 52], [70, 20]], heartScale: 0.42,
