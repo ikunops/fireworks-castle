@@ -1980,6 +1980,11 @@ function buildSquareTower(o) {
     B.add(G.box(crownW + 0.05, 0.13, 0.13), 'gold', T(x, topY + 0.37, z + s * (crownW / 2 + 0.02)));
     B.add(G.box(0.13, 0.13, crownW + 0.05), 'gold', T(x + s * (crownW / 2 + 0.02), topY + 0.37, z));
   }
+  // 屋顶座圈：压顶石台 + 上层石檐，让四坡尖顶 / 人字顶实打实坐在塔冠上
+  if (style !== 'crenel') {
+    B.add(G.box(crownW * 1.075, 0.22, crownW * 1.075), 'stoneTrim', T(x, topY + 0.43, z));
+    B.add(G.box(crownW * 1.00, 0.13, crownW * 1.00), 'stoneCream', T(x, topY + 0.29, z));
+  }
   // —— 屋顶
   if (style === 'pyramid') {
     // 四坡尖顶：4 段 lathe 生成方形截面，旋转 45° 对齐四壁；转成非索引计算硬朗的平面法线
@@ -2037,8 +2042,10 @@ function buildSquareTower(o) {
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const bx = x + sx * (crownW / 2 - 0.24), bz = z + sz * (crownW / 2 - 0.24);
       B.add(G.cyl(w * 0.115, w * 0.175, 2.7, 12), 'stoneCream', T(bx, topY + 1.2, bz));
-      B.add(G.torusX(w * 0.16, 0.07, 5, 16), 'gold', T(bx, topY + 2.56, bz));
       const br = w * 0.21, bh = w * 0.56;
+      // 小角楼挑檐：由细塔颈 (0.125w) 连续外挑到顶盘 (br=0.21w)，上承小尖顶
+      B.add(lathe([[w * 0.125, 0], [w * 0.145, 0.10], [w * 0.185, 0.28], [br, 0.38], [br * 0.97, 0.44]], 12), 'stoneTrim', T(bx, topY + 2.17, bz));
+      B.add(G.torusX(br * 0.98, 0.065, 5, 18), 'gold', T(bx, topY + 2.585, bz));
       B.add(lathe([[br, 0], [br * 0.72, bh * 0.34], [br * 0.36, bh * 0.7], [br * 0.06, bh]], 12), roof, T(bx, topY + 2.58, bz));
       B.add(G.sph(0.14, 8, 6), 'gold', T(bx, topY + 2.58 + bh + 0.08, bz));
       spireTips.push({ x: bx, y: topY + 2.58 + bh, z: bz, r: w * 0.12 });
@@ -2100,29 +2107,51 @@ function buildTower(o) {
     if (h * f < 3.2) continue;
     B.add(G.torusX(r * (1 - 0.045 * f) + 0.055, 0.085, 5, 26), 'stoneTrim', T(x, y0 + h * f, z));
   }
-  // 檐下石托（corbel table）：一圈小托石，打断圆筒与屋顶的直接拼接
+  // 檐下双层石托（corbel table）：下排承挑檐线脚，上排承钟形檐台，层层出挑承重关系明确
   const cbN = Math.max(8, Math.round(TAU * r / 0.82));
   for (let i = 0; i < cbN; i++) {
     const a = i / cbN * TAU;
-    B.add(G.box(0.34, 0.44, 0.4), 'stoneTrim', T(x + Math.cos(a) * r * 1.07, y0 + h - 1.18, z + Math.sin(a) * r * 1.07, 0, Math.PI / 2 - a, 0));
+    B.add(G.box(0.34, 0.44, 0.42), 'stoneTrim', T(x + Math.cos(a) * r * 1.07, y0 + h - 1.18, z + Math.sin(a) * r * 1.07, 0, Math.PI / 2 - a, 0));
   }
-  // 挑檐 + 垛口
+  const cb2N = Math.max(10, Math.round(TAU * r / 0.62));
+  for (let i = 0; i < cb2N; i++) {
+    const a = i / cb2N * TAU;
+    B.add(G.box(0.26, 0.34, 0.36), 'stoneCream', T(x + Math.cos(a) * r * 1.10, y0 + h - 0.08, z + Math.sin(a) * r * 1.10, 0, Math.PI / 2 - a, 0));
+  }
+  // 下挑檐线脚
   B.add(G.cyl(r * 1.2, r * 1.02, 1.1, 26), 'stoneTrim', T(x, y0 + h - 0.5, z));
-  const mr = r * 1.175, mCount = Math.max(8, Math.round(TAU * mr / 1.15));
+  // 实心钟形外挑石檐：从塔身 1.08r 连续外挑并收出顶部石台（1.34r 座圈），屋顶直接坐在石台上，不再悬空
   const showMerlons = r >= 2.2;
+  const eaveOuter = showMerlons ? 1.58 : 1.44;
+  const eaveProf = [[r * 1.08, 0.0], [r * 1.16, 0.12], [r * 1.30, 0.30], [r * (eaveOuter - 0.10), 0.44], [r * eaveOuter, 0.49], [r * (eaveOuter - 0.02), 0.55], [r * 1.34, 0.58]];
+  B.add(lathe(eaveProf, 28), 'stoneTrim', T(x, y0 + h - 0.02, z));
+  B.add(G.torusX(r * (eaveOuter - 0.075), 0.075, 6, 30), 'gold', T(x, y0 + h + 0.53, z));
   if (showMerlons) {
+    // 大塔：垛口移到外挑檐台外缘，围成一圈真实可站的檐廊女儿墙（压顶石 + 垛口 + 托座）
+    const mr = r * 1.45, mCount = Math.max(10, Math.round(TAU * mr / 1.05));
     for (let i = 0; i < mCount; i++) {
       const a = i / mCount * TAU;
-      B.add(G.box(0.62, 0.82, 0.34), stone, T(x + Math.cos(a) * mr, y0 + h + 0.42, z + Math.sin(a) * mr, 0, -(a + Math.PI / 2), 0));
+      B.add(G.box(0.56, 0.58, 0.24), stone, T(x + Math.cos(a) * mr, y0 + h + 0.84, z + Math.sin(a) * mr, 0, -(a + Math.PI / 2), 0));
+      B.add(G.box(0.62, 0.10, 0.30), 'stoneTrim', T(x + Math.cos(a) * mr, y0 + h + 1.17, z + Math.sin(a) * mr, 0, -(a + Math.PI / 2), 0));
+    }
+    for (let i = 0; i < mCount; i++) {
+      const a = (i + 0.5) / mCount * TAU;
+      B.add(G.box(0.26, 0.26, 0.30), 'stoneCream', T(x + Math.cos(a) * r * 1.50, y0 + h + 0.55, z + Math.sin(a) * r * 1.50, 0, -(a + Math.PI / 2), 0));
+    }
+  } else {
+    // 小塔：檐口斜面嵌一圈小齿饰，让圆塔身—挑檐—尖顶三段过渡有细节而不是“圆筒扣圆锥”
+    const dn = Math.max(10, Math.round(TAU * r / 0.38));
+    for (let i = 0; i < dn; i++) {
+      const a = i / dn * TAU;
+      B.add(G.box(0.15, 0.17, 0.16), 'stoneCream', T(x + Math.cos(a) * r * 1.255, y0 + h + 0.16, z + Math.sin(a) * r * 1.255, 0, -(a + Math.PI / 2), 0));
     }
   }
-  B.add(G.torusX(r * 1.24, 0.125, 6, 28), 'gold', T(x, y0 + h + 0.85, z));
-  // 屋顶：钟形喇叭檐口 + 内凹尖顶（比纯直锥更像法式城堡的板岩尖顶，不再是“甜筒”）
+  // 屋顶：钟形喇叭檐口 + 内凹尖顶；底沿半径 1.34r 正好落在石檐台座圈上（y = y0+h+0.56）
   const rH = roofH * (o.roofK ?? 0.92);
-  const R = r * 1.44, ry = y0 + h + 0.84;
+  const R = r * 1.34, ry = y0 + h + 0.56;
   const rp = [[R, 0], [R * 1.008, rH * 0.022], [R * 0.945, rH * 0.07], [R * 0.83, rH * 0.155], [R * 0.675, rH * 0.31], [R * 0.515, rH * 0.48], [R * 0.365, rH * 0.645], [R * 0.23, rH * 0.795], [R * 0.12, rH * 0.915], [R * 0.022, rH]];
-  B.add(lathe(rp, 26), roof, T(x, ry, z));
-  B.add(G.torusX(R * 1.006, 0.115, 6, 28), 'gold', T(x, ry + 0.02, z));
+  B.add(lathe(rp, 28), roof, T(x, ry, z));
+  B.add(G.torusX(R * 1.004, 0.105, 6, 30), 'gold', T(x, ry + 0.02, z));
   // 金色瓦脊
   if (o.ribs) {
     const n = o.ribCount || 8;
@@ -2300,7 +2329,7 @@ function buildKeep() {
   B.add(G.torusX(6.06, 0.16, 8, 36), 'gold', T(cx, topU + 0.92, cz));
   for (let i = 0; i < 22; i++) { const a = i / 22 * TAU; B.add(G.box(0.56, 0.68, 0.32), 'stoneCream', T(cx + Math.cos(a) * 5.82, topU + 1.25, cz + Math.sin(a) * 5.82, 0, -(a + Math.PI / 2), 0)); }
   // —— 大尖顶：钟形喇叭檐口 + 内凹收尖（与塔群屋顶同一套法式板岩语言）
-  const sR = 6.7, sH = 29.5, sy = topU + 1.0;   // 55.65 → 85.15
+  const sR = 6.7, sH = 29.5, sy = topU + 0.93;   // 底沿直接坐在观景台顶面（topU+0.925）上，消除悬空缝
   const sp = [[sR * 1.02, 0], [sR * 1.03, sH * 0.02], [sR * 0.955, sH * 0.062], [sR * 0.84, sH * 0.155], [sR * 0.675, sH * 0.325], [sR * 0.49, sH * 0.505], [sR * 0.32, sH * 0.68], [sR * 0.18, sH * 0.83], [sR * 0.08, sH * 0.935], [sR * 0.02, sH]];
   B.add(lathe(sp, 32), 'roofBlue', T(cx, sy, cz));
   B.add(G.torusX(sR * 1.035, 0.2, 8, 40), 'gold', T(cx, sy + 0.02, cz));
