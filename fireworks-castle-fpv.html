@@ -787,56 +787,331 @@ const timeU = { value: START_T };        // 全局模拟时钟（秒）
 /* =========================================================================
    2. 程序化纹理
    ========================================================================= */
+// 贴图分辨率：桌面 1024 主材质 / 512 次材质；手机保持 512 / 256，显存与生成耗时按档控制
+const TEX_SZ = IS_MOBILE_DEVICE ? 512 : 1024;
+const TEX2_SZ = IS_MOBILE_DEVICE ? 256 : 512;
+const TEX_ANISO = IS_MOBILE_DEVICE ? 4 : 8;
 function makeCanvasTex(w, h, draw, opt = {}) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d'); draw(g, w, h);
   const t = new THREE.CanvasTexture(c);
   if (opt.srgb !== false) t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = opt.aniso || TEX_ANISO;
   if (opt.repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(opt.repeat[0], opt.repeat[1]); }
   return t;
 }
 
-// —— 石材砌块纹理（浅灰暖调，由材质 color 染色）
-const stoneTex = makeCanvasTex(512, 512, (g, w, h) => {
+// —— 石材砌块纹理（1024 桌面）：逐块随机宽度/色相/亮度、倒角高光、崩角、细裂纹、返碱斑、跨砖雨痕，四周无缝循环
+const stoneTex = makeCanvasTex(TEX_SZ, TEX_SZ, (g, w, h) => {
   const r = mulberry32(7);
-  g.fillStyle = '#b8b2ad'; g.fillRect(0, 0, w, h);
-  const rowH = 34; let row = 0;
-  for (let y = 0; y < h; y += rowH, row++) {
-    let x = -Math.floor(r() * 80);
-    while (x < w) {
-      const bw = 46 + Math.floor(r() * 58);
-      const l = 74 - r() * 16 + (row % 2 ? 2 : 0);
-      g.fillStyle = `hsl(${24 + r() * 12},${6 + r() * 8}%,${l}%)`;
-      g.fillRect(x + 1.5, y + 1.5, bw - 3, rowH - 3);
-      g.fillStyle = 'rgba(255,255,255,.14)'; g.fillRect(x + 1.5, y + 1.5, bw - 3, 2.2);
-      g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(x + 1.5, y + rowH - 4, bw - 3, 2.5);
-      // 偶尔的裂纹 / 风化斑
-      if (r() > 0.72) { g.fillStyle = 'rgba(30,20,20,.12)'; g.beginPath(); g.ellipse(x + bw * r(), y + rowH * r(), 4 + r() * 12, 2 + r() * 4, r() * 3, 0, TAU); g.fill(); }
-      x += bw;
+  g.fillStyle = '#68625c'; g.fillRect(0, 0, w, h);
+  const sc = w / 1024;
+  const rows = 16, rowH = h / rows, cols = 10;
+  const rrect = (x, y, ww, hh, rad) => {
+    g.beginPath(); g.moveTo(x + rad, y); g.lineTo(x + ww - rad, y); g.quadraticCurveTo(x + ww, y, x + ww, y + rad);
+    g.lineTo(x + ww, y + hh - rad); g.quadraticCurveTo(x + ww, y + hh, x + ww - rad, y + hh);
+    g.lineTo(x + rad, y + hh); g.quadraticCurveTo(x, y + hh, x, y + hh - rad);
+    g.lineTo(x, y + rad); g.quadraticCurveTo(x, y, x + rad, y); g.closePath();
+  };
+  for (let row = 0; row < rows; row++) {
+    const y = row * rowH;
+    const ws = []; let sw = 0;
+    for (let c = 0; c < cols; c++) { const v = 0.70 + r() * 0.66; ws.push(v); sw += v; }
+    const off = ((row & 1) ? w * 0.5 : 0) + (r() - 0.5) * w * 0.12;
+    let px = 0;
+    for (let c = 0; c < cols; c++) {
+      const bw = ws[c] / sw * w, bx0 = px + off; px += bw;
+      for (let rep = -1; rep <= 1; rep++) {
+        const bx = bx0 + rep * w;
+        if (bx > w + 2 || bx + bw < -2) continue;
+        const rb = mulberry32(row * 7919 + c * 131 + 17);
+        const jx = (1.4 + rb() * 2.0) * sc, jt = (1.6 + rb() * 2.2) * sc, jb = (1.5 + rb() * 2.2) * sc;
+        const gx = bx + jx, gy = y + jt, gw = bw - jx * 2, gh = rowH - jt - jb, rad = (1.5 + rb() * 3.5) * sc;
+        const hue = 23 + (rb() - 0.5) * 18 + ((row % 3) - 1) * 1.4;
+        const sat = 5 + rb() * 12;
+        const lig = 60 + rb() * 18 - (rb() < 0.09 ? 11 : 0) + (rb() < 0.06 ? 6 : 0);
+        g.save(); rrect(gx, gy, gw, gh, rad); g.clip();
+        g.fillStyle = `hsl(${hue.toFixed(1)},${sat.toFixed(1)}%,${lig.toFixed(1)}%)`; g.fillRect(gx, gy, gw, gh);
+        const grd = g.createLinearGradient(0, gy, 0, gy + gh);
+        grd.addColorStop(0, 'rgba(255,255,255,.13)'); grd.addColorStop(0.18, 'rgba(255,255,255,.03)');
+        grd.addColorStop(0.72, 'rgba(0,0,0,.02)'); grd.addColorStop(1, 'rgba(0,0,0,.21)');
+        g.fillStyle = grd; g.fillRect(gx, gy, gw, gh);
+        g.fillStyle = 'rgba(255,255,255,.10)'; g.fillRect(gx, gy, 1.8 * sc, gh);
+        g.fillStyle = 'rgba(0,0,0,.17)'; g.fillRect(gx + gw - 2.0 * sc, gy, 2.0 * sc, gh);
+        // 每块石料内部斑驳 / 矿物颗粒
+        for (let m = 0; m < 4; m++) {
+          const mx = gx + rb() * gw, my = gy + rb() * gh, mrx = (3 + rb() * 9) * sc, mry = (1.5 + rb() * 5) * sc;
+          g.fillStyle = rb() > 0.5 ? 'rgba(255,255,255,.055)' : 'rgba(20,14,10,.08)';
+          g.beginPath(); g.ellipse(mx, my, mrx, mry, rb() * 3, 0, TAU); g.fill();
+        }
+        for (let d = 0; d < 9; d++) {
+          g.fillStyle = rb() > 0.55 ? 'rgba(255,255,255,.08)' : 'rgba(0,0,0,.10)';
+          const ds = (0.8 + rb() * 1.8) * sc; g.fillRect(gx + rb() * gw, gy + rb() * gh, ds, ds);
+        }
+        // 缺角 / 崩边
+        if (rb() < 0.32) {
+          const cw = (5 + rb() * 11) * sc, chh = (4 + rb() * 8) * sc, corner = Math.floor(rb() * 4);
+          g.fillStyle = 'rgba(76,69,62,.80)';
+          g.beginPath();
+          if (corner === 0) { g.moveTo(gx, gy); g.lineTo(gx + cw, gy); g.lineTo(gx, gy + chh); }
+          else if (corner === 1) { g.moveTo(gx + gw, gy); g.lineTo(gx + gw - cw, gy); g.lineTo(gx + gw, gy + chh); }
+          else if (corner === 2) { g.moveTo(gx, gy + gh); g.lineTo(gx + cw, gy + gh); g.lineTo(gx, gy + gh - chh); }
+          else { g.moveTo(gx + gw, gy + gh); g.lineTo(gx + gw - cw, gy + gh); g.lineTo(gx + gw, gy + gh - chh); }
+          g.closePath(); g.fill();
+        }
+        // 细裂纹
+        if (rb() < 0.18) {
+          g.strokeStyle = 'rgba(24,20,18,.44)'; g.lineWidth = (0.7 + rb() * 0.9) * sc;
+          g.beginPath(); let cx = gx + rb() * gw, cy = gy; g.moveTo(cx, cy);
+          for (let s2 = 0; s2 < 4; s2++) { cx += (rb() - 0.5) * 12 * sc; cy += gh / 4; g.lineTo(cx, cy); }
+          g.stroke();
+        }
+        // 返碱 / 水渍浅斑
+        if (rb() < 0.14) {
+          const ex = gx + rb() * gw, ey = gy + rb() * gh * 0.6, er = (8 + rb() * 17) * sc;
+          const eg = g.createRadialGradient(ex, ey, 0, ex, ey, er);
+          eg.addColorStop(0, 'rgba(238,236,230,.22)'); eg.addColorStop(1, 'rgba(238,236,230,0)');
+          g.fillStyle = eg; g.fillRect(ex - er, ey - er, er * 2, er * 2);
+        }
+        g.restore();
+      }
     }
   }
-  for (let i = 0; i < 9000; i++) { g.fillStyle = r() > 0.5 ? 'rgba(0,0,0,.055)' : 'rgba(255,255,255,.06)'; const s = 1 + r() * 2.2; g.fillRect(r() * w, r() * h, s, s); }
-}, { repeat: [2.4, 2.4] });
+  // 跨砖缝的雨痕 / 湿润流挂 / 浅色返碱竖痕
+  for (let i = 0; i < 26; i++) {
+    const x = r() * w, y0 = r() * h * 0.35, len = h * (0.18 + r() * 0.42), ww = (2 + r() * 9) * sc;
+    const a = 0.07 + r() * 0.10;
+    for (let rep = -1; rep <= 1; rep++) {
+      const gx = x + rep * w; if (gx + ww < 0 || gx > w) continue;
+      const gr = g.createLinearGradient(0, y0, 0, y0 + len);
+      gr.addColorStop(0, 'rgba(14,16,18,0)'); gr.addColorStop(0.25, `rgba(14,16,18,${a.toFixed(3)})`); gr.addColorStop(1, 'rgba(14,16,18,0)');
+      g.fillStyle = gr; g.fillRect(gx, y0, ww, len);
+    }
+  }
+  for (let i = 0; i < 7; i++) {
+    const x = r() * w, y0 = h * (0.1 + r() * 0.5), len = h * (0.12 + r() * 0.25), ww = (3 + r() * 8) * sc;
+    const gr = g.createLinearGradient(0, y0, 0, y0 + len);
+    gr.addColorStop(0, 'rgba(235,232,222,0)'); gr.addColorStop(0.3, 'rgba(235,232,222,.10)'); gr.addColorStop(1, 'rgba(235,232,222,0)');
+    g.fillStyle = gr; g.fillRect(x, y0, ww, len);
+  }
+  const nDots = Math.round(11000 * (w / 1024) * (w / 1024));
+  for (let i = 0; i < nDots; i++) {
+    g.fillStyle = r() > 0.5 ? 'rgba(0,0,0,.055)' : 'rgba(255,255,255,.06)';
+    const s2 = (0.8 + r() * 2.2) * sc; g.fillRect(r() * w, r() * h, s2, s2);
+  }
+}, { repeat: [1, 1] });
 
-// —— 屋顶鳞片瓦纹理（灰度，由屋顶颜色染色）
-const roofTex = makeCanvasTex(512, 512, (g, w, h) => {
-  const r = mulberry32(11);
-  g.fillStyle = '#c4c4cc'; g.fillRect(0, 0, w, h);
-  const tw = 32, th = 36;
-  for (let row = 0; row < h / th + 1; row++) {
-    const y = row * th, off = (row % 2) * tw / 2;
-    for (let x = -tw; x < w + tw; x += tw) {
-      const px = x + off, l = 76 - r() * 18;
-      g.fillStyle = `hsl(230,${5 + r() * 12}%,${l}%)`;
-      g.beginPath(); g.moveTo(px, y); g.lineTo(px + tw, y); g.lineTo(px + tw, y + th * 0.62);
-      g.quadraticCurveTo(px + tw / 2, y + th * 1.06, px, y + th * 0.62); g.closePath(); g.fill();
-      g.strokeStyle = 'rgba(18,22,44,.62)'; g.lineWidth = 2; g.stroke();
-      g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(px + 3, y + 2.5, tw - 6, 2.5);
+// —— 屋顶鳞片瓦纹理（1024 桌面）：逐片随机宽度/明暗/冷暖、釉面高光、崩角、裂纹、瓦钉、苔藓、雨痕，四周无缝循环
+const roofTex = makeCanvasTex(TEX_SZ, TEX_SZ, (g, w, h) => {
+  const r = mulberry32(23);
+  g.fillStyle = '#2c3242'; g.fillRect(0, 0, w, h);
+  const sc = w / 1024;
+  const rows = 16, cols = 16, rowH = h / rows, tw = w / cols;
+  for (let row = 0; row < rows; row++) {
+    const y0 = row * rowH;
+    for (let col = 0; col < cols; col++) {
+      const x0 = col * tw + ((row & 1) ? tw * 0.5 : 0) + (r() - 0.5) * tw * 0.05;
+      for (let ox = -w; ox <= w; ox += w) for (let oy = -rowH; oy <= rowH; oy += rowH) {
+        const px = x0 + ox, py = y0 + oy;
+        if (px > w + tw || px + tw < -tw || py > h + rowH || py + rowH < -rowH) continue;
+        const rb = mulberry32(row * 977 + col * 131 + 11);
+        const padX = (1.6 + rb() * 1.6) * sc, padT = (1.6 + rb() * 1.8) * sc;
+        const wTile = tw - padX * 2, hTile = rowH * 1.08;
+        const gx = px + padX, gy = py + padT;
+        const hue = 218 + (rb() - 0.5) * 30 + (rb() < 0.10 ? 22 : 0);
+        const sat = 4 + rb() * 14;
+        const lig = 56 + rb() * 25 - (rb() < 0.08 ? 12 : 0) + (rb() < 0.05 ? 9 : 0);
+        // 瓦片轮廓：上沿平直、下沿圆弧带随机不对称
+        g.beginPath();
+        g.moveTo(gx + 1, gy);
+        g.lineTo(gx + wTile - 1, gy);
+        g.lineTo(gx + wTile - 1, gy + hTile * 0.56);
+        g.quadraticCurveTo(gx + wTile * (0.62 + (rb() - 0.5) * 0.10), gy + hTile * (0.98 + rb() * 0.04), gx + wTile * 0.5, gy + hTile * 0.985);
+        g.quadraticCurveTo(gx + wTile * (0.38 + (rb() - 0.5) * 0.10), gy + hTile * 0.98, gx + 1, gy + hTile * 0.56);
+        g.closePath();
+        g.fillStyle = `hsl(${hue.toFixed(1)},${sat.toFixed(1)}%,${lig.toFixed(1)}%)`; g.fill();
+        g.save(); g.clip();
+        const grd = g.createLinearGradient(gx, 0, gx + wTile, 0);
+        grd.addColorStop(0, 'rgba(0,0,0,.16)'); grd.addColorStop(0.28, 'rgba(255,255,255,.10)');
+        grd.addColorStop(0.55, 'rgba(255,255,255,.02)'); grd.addColorStop(0.86, 'rgba(0,0,0,.10)'); grd.addColorStop(1, 'rgba(0,0,0,.22)');
+        g.fillStyle = grd; g.fillRect(gx, gy, wTile, hTile);
+        const grd2 = g.createLinearGradient(0, gy, 0, gy + hTile);
+        grd2.addColorStop(0, 'rgba(255,255,255,.14)'); grd2.addColorStop(0.15, 'rgba(255,255,255,.02)');
+        grd2.addColorStop(0.75, 'rgba(0,0,0,.02)'); grd2.addColorStop(1, 'rgba(0,0,0,.28)');
+        g.fillStyle = grd2; g.fillRect(gx, gy, wTile, hTile);
+        // 逐片釉面斑驳 / 细小颗粒
+        for (let m = 0; m < 5; m++) {
+          const mx = gx + rb() * wTile, my = gy + rb() * hTile, mrx = (4 + rb() * 10) * sc, mry = (2 + rb() * 6) * sc;
+          g.fillStyle = rb() > 0.5 ? 'rgba(255,255,255,.055)' : 'rgba(0,0,0,.09)';
+          g.beginPath(); g.ellipse(mx, my, mrx, mry, rb() * 3, 0, TAU); g.fill();
+        }
+        // 瓦钉点
+        if (rb() < 0.35) { g.fillStyle = 'rgba(10,14,22,.5)'; g.beginPath(); g.arc(gx + wTile * (0.24 + rb() * 0.1), gy + hTile * 0.20, 1.8 * sc, 0, TAU); g.fill(); }
+        if (rb() < 0.35) { g.fillStyle = 'rgba(10,14,22,.5)'; g.beginPath(); g.arc(gx + wTile * (0.70 + rb() * 0.1), gy + hTile * 0.20, 1.8 * sc, 0, TAU); g.fill(); }
+        // 崩角（缺一块露出底面深色）
+        if (rb() < 0.22) {
+          const cw = (7 + rb() * 11) * sc, chh = (8 + rb() * 12) * sc, left = rb() > 0.5;
+          g.fillStyle = 'rgba(30,36,50,.88)';
+          g.beginPath();
+          if (left) { g.moveTo(gx, gy + hTile * 0.8); g.lineTo(gx + cw, gy + hTile); g.lineTo(gx, gy + hTile); }
+          else { g.moveTo(gx + wTile, gy + hTile * 0.8); g.lineTo(gx + wTile - cw, gy + hTile); g.lineTo(gx + wTile, gy + hTile); }
+          g.closePath(); g.fill();
+        }
+        // 裂纹
+        if (rb() < 0.11) {
+          g.strokeStyle = 'rgba(14,18,28,.55)'; g.lineWidth = (0.8 + rb() * 0.9) * sc;
+          g.beginPath(); let cx = gx + wTile * (0.2 + rb() * 0.6), cy = gy + hTile * 0.16; g.moveTo(cx, cy);
+          for (let s2 = 0; s2 < 4; s2++) { cx += (rb() - 0.5) * 9 * sc; cy += hTile * 0.18; g.lineTo(cx, cy); }
+          g.stroke();
+        }
+        g.restore();
+        // 瓦片边缘：上沿亮线 + 下沿压暗（形成层叠阴影）
+        g.strokeStyle = 'rgba(10,14,24,.42)'; g.lineWidth = 1.4 * sc; g.stroke();
+        g.strokeStyle = 'rgba(255,255,255,.12)'; g.lineWidth = 1.1 * sc;
+        g.beginPath(); g.moveTo(gx + 3 * sc, gy + 1.7 * sc); g.lineTo(gx + wTile - 3 * sc, gy + 1.7 * sc); g.stroke();
+      }
     }
   }
-  for (let i = 0; i < 5000; i++) { g.fillStyle = r() > 0.5 ? 'rgba(0,0,0,.06)' : 'rgba(255,255,255,.07)'; g.fillRect(r() * w, r() * h, 1 + r() * 2, 1 + r() * 2); }
-}, { repeat: [2.8, 2.8] });
+  // 屋面积水污带 / 苔藓 / 浅色鸟粪雨痕
+  for (let i = 0; i < 9; i++) {
+    const mx = r() * w, my = r() * h, rx = (30 + r() * 80) * sc, ry = (20 + r() * 55) * sc;
+    const gr = g.createRadialGradient(mx, my, 0, mx, my, rx);
+    gr.addColorStop(0, `rgba(28,44,30,${(0.10 + r() * 0.10).toFixed(3)})`); gr.addColorStop(1, 'rgba(28,44,30,0)');
+    g.save(); g.translate(mx, my); g.scale(1, ry / rx); g.translate(-mx, -my);
+    g.fillStyle = gr; g.fillRect(mx - rx, my - rx, rx * 2, rx * 2); g.restore();
+  }
+  for (let i = 0; i < 18; i++) {
+    const x = r() * w, y0 = r() * h * 0.4, len = h * (0.15 + r() * 0.35), ww = (1.5 + r() * 5) * sc;
+    const gr = g.createLinearGradient(0, y0, 0, y0 + len);
+    gr.addColorStop(0, 'rgba(8,12,18,0)'); gr.addColorStop(0.3, 'rgba(8,12,18,.10)'); gr.addColorStop(1, 'rgba(8,12,18,0)');
+    g.fillStyle = gr; g.fillRect(x, y0, ww, len);
+  }
+  const nDots = Math.round(7000 * (w / 1024) * (w / 1024));
+  for (let i = 0; i < nDots; i++) {
+    g.fillStyle = r() > 0.5 ? 'rgba(0,0,0,.06)' : 'rgba(255,255,255,.06)';
+    const s2 = (0.8 + r() * 1.8) * sc; g.fillRect(r() * w, r() * h, s2, s2);
+  }
+}, { repeat: [1, 1] });
+
+// —— 红砖墙纹理（砖块专用）：错缝、逐块色差、焦砖、崩角、白灰缝不均，无缝循环
+const brickTex = makeCanvasTex(TEX2_SZ, TEX2_SZ, (g, w, h) => {
+  const r = mulberry32(41);
+  g.fillStyle = '#a59d92'; g.fillRect(0, 0, w, h);
+  const sc = w / 512;
+  const rows = 20, rowH = h / rows, cols = 7;
+  for (let row = 0; row < rows; row++) {
+    const y = row * rowH;
+    const ws = []; let sw = 0;
+    for (let c = 0; c < cols; c++) { const v = 0.78 + r() * 0.44; ws.push(v); sw += v; }
+    const off = ((row & 1) ? w * 0.5 : 0) + (r() - 0.5) * w * 0.025;
+    let px = 0;
+    for (let c = 0; c < cols; c++) {
+      const bw = ws[c] / sw * w, bx0 = px + off; px += bw;
+      for (let rep = -1; rep <= 1; rep++) {
+        const bx = bx0 + rep * w; if (bx > w + 2 || bx + bw < -2) continue;
+        const rb = mulberry32(row * 613 + c * 77 + 5);
+        const jx = (1.2 + rb() * 1.3) * sc, jt = (1.1 + rb() * 1.2) * sc;
+        const gx = bx + jx, gy = y + jt, gw = bw - jx * 2, gh = rowH - jt * 2;
+        const burnt = rb() < 0.08;
+        const hue = 14 + (rb() - 0.5) * 14 + (burnt ? 5 : 0);
+        const sat = (burnt ? 14 : 9) + rb() * 12;
+        const lig = (burnt ? 30 : 55) + rb() * 16;
+        g.fillStyle = `hsl(${hue.toFixed(1)},${sat.toFixed(1)}%,${lig.toFixed(1)}%)`;
+        g.fillRect(gx, gy, gw, gh);
+        const gr = g.createLinearGradient(0, gy, 0, gy + gh);
+        gr.addColorStop(0, 'rgba(255,255,255,.10)'); gr.addColorStop(0.2, 'rgba(255,255,255,0)');
+        gr.addColorStop(0.8, 'rgba(0,0,0,.04)'); gr.addColorStop(1, 'rgba(0,0,0,.18)');
+        g.fillStyle = gr; g.fillRect(gx, gy, gw, gh);
+        for (let m = 0; m < 3; m++) {
+          g.fillStyle = rb() > 0.5 ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.10)';
+          g.fillRect(gx + rb() * gw, gy + rb() * gh, (2 + rb() * 5) * sc, (1 + rb() * 2.5) * sc);
+        }
+        if (rb() < 0.30) {
+          const cw = (3 + rb() * 5) * sc, corner = Math.floor(rb() * 3);
+          g.fillStyle = 'rgba(165,157,146,.9)';
+          g.beginPath();
+          if (corner === 0) { g.moveTo(gx, gy); g.lineTo(gx + cw, gy); g.lineTo(gx, gy + cw); }
+          else if (corner === 1) { g.moveTo(gx + gw, gy); g.lineTo(gx + gw - cw, gy); g.lineTo(gx + gw, gy + cw); }
+          else { g.moveTo(gx, gy + gh); g.lineTo(gx + cw, gy + gh); g.lineTo(gx, gy + gh - cw); }
+          g.closePath(); g.fill();
+        }
+        if (rb() < 0.12) {
+          g.strokeStyle = 'rgba(30,18,12,.45)'; g.lineWidth = (0.6 + rb() * 0.6) * sc;
+          g.beginPath(); g.moveTo(gx + rb() * gw, gy); g.lineTo(gx + rb() * gw, gy + gh); g.stroke();
+        }
+        // 灰缝局部缺灰 / 污渍
+        if (rb() < 0.18) {
+          g.fillStyle = 'rgba(0,0,0,.12)';
+          g.fillRect(gx - jx, gy + gh + 1, gw + jx * 2, 1.5 * sc);
+        }
+      }
+    }
+  }
+  // 白灰 / 雨渍
+  for (let i = 0; i < 10; i++) {
+    const x = r() * w, y0 = r() * h * 0.4, len = h * (0.15 + r() * 0.35), ww = (2 + r() * 5) * sc;
+    const gr = g.createLinearGradient(0, y0, 0, y0 + len);
+    gr.addColorStop(0, 'rgba(20,16,12,0)'); gr.addColorStop(0.3, 'rgba(20,16,12,.10)'); gr.addColorStop(1, 'rgba(20,16,12,0)');
+    g.fillStyle = gr; g.fillRect(x, y0, ww, len);
+  }
+  const nDots = Math.round(4000 * (w / 512) * (w / 512));
+  for (let i = 0; i < nDots; i++) { g.fillStyle = r() > 0.5 ? 'rgba(0,0,0,.07)' : 'rgba(255,255,255,.06)'; const s2 = (0.7 + r() * 1.6) * sc; g.fillRect(r() * w, r() * h, s2, s2); }
+}, { repeat: [1, 1] });
+
+// —— 木纹 / 木板纹理：纵向波状年轮、节疤、细裂、板缝，无缝循环
+const woodTex = makeCanvasTex(TEX2_SZ, TEX2_SZ, (g, w, h) => {
+  const r = mulberry32(63);
+  const sc = w / 512;
+  g.fillStyle = '#c9bcab'; g.fillRect(0, 0, w, h);
+  // 基础大色差
+  for (let i = 0; i < 18; i++) {
+    const x = r() * w, ww = (18 + r() * 55) * sc;
+    for (let rep = -1; rep <= 1; rep++) {
+      const gx = x + rep * w;
+      const gr = g.createLinearGradient(gx, 0, gx + ww, 0);
+      gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, `rgba(${r() > 0.5 ? '255,246,230' : '60,40,20'},${(0.04 + r() * 0.07).toFixed(3)})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.fillRect(gx, 0, ww, h);
+    }
+  }
+  // 纵向木纹（在 y 方向周期闭合，横向首尾用 x±w 复制）
+  for (let i = 0; i < 46; i++) {
+    const x0 = r() * w, amp = (2 + r() * 7) * sc, k = 1 + Math.floor(r() * 4), ph = r() * TAU, amp2 = (0.6 + r() * 1.8) * sc, k2 = 2 + Math.floor(r() * 5);
+    const dark = r() > 0.45, alpha = 0.05 + r() * 0.13, lw = (0.7 + r() * 2.4) * sc;
+    for (let rep = -1; rep <= 1; rep++) {
+      const gx0 = x0 + rep * w;
+      g.strokeStyle = dark ? `rgba(52,32,16,${alpha.toFixed(3)})` : `rgba(255,248,236,${(alpha * 1.2).toFixed(3)})`;
+      g.lineWidth = lw; g.beginPath();
+      for (let y = 0; y <= h; y += h / 48) {
+        const xx = gx0 + Math.sin(y / h * TAU * k + ph) * amp + Math.sin(y / h * TAU * k2 + ph * 1.7) * amp2;
+        if (y === 0) g.moveTo(xx, y); else g.lineTo(xx, y);
+      }
+      g.stroke();
+    }
+  }
+  // 节疤（同心椭圆）
+  for (let i = 0; i < 5; i++) {
+    const kx = r() * w, ky = r() * h, rx = (7 + r() * 8) * sc, ry = (11 + r() * 10) * sc;
+    for (let rep = -1; rep <= 1; rep++) {
+      const gx = kx + rep * w;
+      for (let ring = 0; ring < 4; ring++) {
+        const f = 1 - ring * 0.21;
+        g.strokeStyle = `rgba(48,28,12,${(0.16 + ring * 0.10).toFixed(3)})`; g.lineWidth = 1.2 * sc;
+        g.beginPath(); g.ellipse(gx, ky, rx * f, ry * f, 0.15, 0, TAU); g.stroke();
+      }
+      g.fillStyle = 'rgba(40,22,10,.35)'; g.beginPath(); g.ellipse(gx, ky, rx * 0.18, ry * 0.18, 0, 0, TAU); g.fill();
+    }
+  }
+  // 板缝
+  for (const fx of [0, 1 / 3, 2 / 3]) {
+    const x = fx * w;
+    for (let rep = -1; rep <= 1; rep++) {
+      g.fillStyle = 'rgba(24,14,8,.36)'; g.fillRect(x + rep * w - 1.2 * sc, 0, 2.4 * sc, h);
+      g.fillStyle = 'rgba(255,245,230,.10)'; g.fillRect(x + rep * w + 1.2 * sc, 0, 1.4 * sc, h);
+    }
+  }
+  const nDots = Math.round(3000 * (w / 512) * (w / 512));
+  for (let i = 0; i < nDots; i++) { g.fillStyle = r() > 0.5 ? 'rgba(40,24,10,.08)' : 'rgba(255,250,240,.06)'; const s2 = (0.6 + r() * 1.5) * sc; g.fillRect(r() * w, r() * h, s2, s2); }
+}, { repeat: [1, 1] });
 
 // —— 泥浆 / 水渍遮罩贴图（程序化生成）：R=大块泥斑、G=细碎泥点、B=竖向流痕；桌面高档的石材做旧 / 泥浆混合用
 const fwMudMaskTex = makeCanvasTex(256, 256, (g, w, h) => {
@@ -909,7 +1184,7 @@ function makeNormalRoughMaps(srcTex, repeat, opt) {
   nctx.putImageData(nImg, 0, 0);
   const normal = new THREE.CanvasTexture(nCan);
   normal.colorSpace = THREE.NoColorSpace; normal.wrapS = normal.wrapT = THREE.RepeatWrapping;
-  normal.repeat.set(repeat[0], repeat[1]); normal.anisotropy = 8;
+  normal.repeat.set(repeat[0], repeat[1]); normal.anisotropy = TEX_ANISO;
 
   // 粗糙度：石材在斑点/裂纹处略湿、略亮；屋瓦釉面在瓦腹处光滑反光、瓦缝处粗糙吸光
   const rCan = document.createElement('canvas'); rCan.width = w; rCan.height = h;
@@ -917,21 +1192,28 @@ function makeNormalRoughMaps(srcTex, repeat, opt) {
   for (let i = 0; i < w * h; i++) {
     const l = lum[i];
     const n = Math.sin(i * 12.9898 + 4.1414) * 43758.5453; const rnd = n - Math.floor(n);
+    const lo = opt.kind === 'roof' ? 0.14 : opt.kind === 'wood' ? 0.36 : opt.kind === 'brick' ? 0.50 : 0.52;
     let v = opt.kind === 'roof'
-      ? 0.52 - (l - 0.5) * 1.15 + (rnd - 0.5) * 0.10
-      : 0.86 - (l - 0.5) * 0.42 + (rnd - 0.5) * 0.16;
-    v = Math.max(opt.kind === 'roof' ? 0.16 : 0.52, Math.min(0.98, v));
+      ? 0.52 - (l - 0.5) * 1.20 + (rnd - 0.5) * 0.10
+      : opt.kind === 'wood'
+        ? 0.74 - (l - 0.5) * 0.55 + (rnd - 0.5) * 0.14
+        : opt.kind === 'brick'
+          ? 0.84 - (l - 0.5) * 0.38 + (rnd - 0.5) * 0.14
+          : 0.86 - (l - 0.5) * 0.42 + (rnd - 0.5) * 0.16;
+    v = Math.max(lo, Math.min(0.98, v));
     const b = Math.round(v * 255);
     rd[i * 4] = b; rd[i * 4 + 1] = b; rd[i * 4 + 2] = b; rd[i * 4 + 3] = 255;
   }
   rctx.putImageData(rImg, 0, 0);
   const rough = new THREE.CanvasTexture(rCan);
   rough.colorSpace = THREE.NoColorSpace; rough.wrapS = rough.wrapT = THREE.RepeatWrapping;
-  rough.repeat.set(repeat[0], repeat[1]); rough.anisotropy = 8;
+  rough.repeat.set(repeat[0], repeat[1]); rough.anisotropy = TEX_ANISO;
   return { normal, rough };
 }
-const stoneMaps = makeNormalRoughMaps(stoneTex, [2.4, 2.4], { kind: 'stone', strength: 2.1 });
-const roofMaps = makeNormalRoughMaps(roofTex, [2.8, 2.8], { kind: 'roof', strength: 2.9 });
+const stoneMaps = makeNormalRoughMaps(stoneTex, [1, 1], { kind: 'stone', strength: 2.5 });
+const roofMaps = makeNormalRoughMaps(roofTex, [1, 1], { kind: 'roof', strength: 3.1 });
+const brickMaps = makeNormalRoughMaps(brickTex, [1, 1], { kind: 'brick', strength: 2.5 });
+const woodMaps = makeNormalRoughMaps(woodTex, [1, 1], { kind: 'wood', strength: 1.55 });
 
 // —— 尖拱长窗（近白色发光贴图，由材质 color 染成暖金 / 冰蓝）
 function makeWindowTexture() {
@@ -1116,15 +1398,39 @@ const needleCardTex = makeLeafClusterTex(73, 'needle');
 const std = o => new THREE.MeshStandardMaterial(o);
 const hdr = (r, g, b) => new THREE.Color(r, g, b);
 const NS_STONE = new THREE.Vector2(0.72, 0.72), NS_ROOF = new THREE.Vector2(0.95, 0.95);
-const stoneMat = (color, extra = {}) => std({
-  map: stoneTex, normalMap: stoneMaps.normal, normalScale: NS_STONE,
-  roughnessMap: stoneMaps.rough, roughness: 1.0, metalness: 0.02, color, ...extra
-});
-const roofMat = (color, emissive, extra = {}) => std({
-  map: roofTex, normalMap: roofMaps.normal, normalScale: NS_ROOF,
-  roughnessMap: roofMaps.rough, roughness: 1.0, metalness: 0.22,
-  emissive, emissiveIntensity: 0.16, color, ...extra
-});
+const stoneMat = (color, extra = {}) => {
+  const m = std({
+    map: stoneTex, normalMap: stoneMaps.normal, normalScale: NS_STONE,
+    roughnessMap: stoneMaps.rough, roughness: 1.0, metalness: 0.02, color, ...extra
+  });
+  m.userData.uvMode = 'masonry';
+  return m;
+};
+const roofMat = (color, emissive, extra = {}) => {
+  const m = std({
+    map: roofTex, normalMap: roofMaps.normal, normalScale: NS_ROOF,
+    roughnessMap: roofMaps.rough, roughness: 1.0, metalness: 0.22,
+    emissive, emissiveIntensity: 0.16, color, ...extra
+  });
+  m.userData.uvMode = 'roof';
+  return m;
+};
+const woodMat = (color, extra = {}) => {
+  const m = std({
+    map: woodTex, normalMap: woodMaps.normal, normalScale: new THREE.Vector2(0.58, 0.58),
+    roughnessMap: woodMaps.rough, roughness: 1.0, metalness: 0.03, color, ...extra
+  });
+  m.userData.uvMode = 'wood';
+  return m;
+};
+const brickMat = (color, extra = {}) => {
+  const m = std({
+    map: brickTex, normalMap: brickMaps.normal, normalScale: new THREE.Vector2(0.82, 0.82),
+    roughnessMap: brickMaps.rough, roughness: 1.0, metalness: 0.02, color, ...extra
+  });
+  m.userData.uvMode = 'brick';
+  return m;
+};
 const MATS = {
   // 去掉粉彩塑料感：石材降饱和、偏暖石灰岩；法线贴图让砖缝在侧光下真正凹凸
   stonePink:  stoneMat(0xd2b8aa),
@@ -1139,8 +1445,8 @@ const MATS = {
   roofRuby:   roofMat(0x8e2c55, 0x1b060d),
   gold:       std({ color: 0xd9a653, metalness: 0.86, roughness: 0.34, emissive: 0x3a2208, emissiveIntensity: 0.16 }),
   iron:       std({ color: 0x1c1c26, metalness: 0.68, roughness: 0.46 }),
-  wood:       std({ color: 0x33200f, roughness: 0.78, metalness: 0.03 }),
-  woodLight:  std({ color: 0x7a5230, roughness: 0.72, metalness: 0.03 }),
+  wood:       woodMat(0x4a2d17, { roughness: 0.95 }),
+  woodLight:  woodMat(0x9c6c42, { roughness: 0.90 }),
   lampGlow:   new THREE.MeshBasicMaterial({ color: hdr(3.0, 1.55, 0.52) }),
   winWarm:    new THREE.MeshBasicMaterial({ map: winTex, color: hdr(2.05, 1.18, 0.44), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
   winCool:    new THREE.MeshBasicMaterial({ map: winTex, color: hdr(0.42, 0.78, 1.85), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
@@ -1151,15 +1457,72 @@ const MATS = {
 /* =========================================================================
    4. 几何合批器（把整座城堡静态网格按材质合并成极少的 draw call）
    ========================================================================= */
+let fwBatchSeedSeq = 1;
+const FW_UV_SCALE = { masonry: 0.139, roof: 0.118, brick: 0.59, wood: 0.42 };
 class GeoBatch {
   constructor() { this.buckets = new Map(); }
   add(geo, matKey, matrix, seed = 0) {
+    const rawType = geo.type || '';
     let g = geo.index ? geo.toNonIndexed() : geo.clone();
+    const matDef = MATS[matKey];
+    const uvMode = matDef && matDef.userData && matDef.userData.uvMode;
+    // 圆锥塔顶 / 圆柱塔身 / 车削穹顶：用绕轴柱面 UV（整圈取整数张贴图 → 接缝无错位、瓦片沿水平圈层层搭接）
+    let cylUV = null;
+    if (uvMode && FW_UV_SCALE[uvMode] && /^(ConeGeometry|CylinderGeometry|LatheGeometry)$/.test(rawType)) {
+      const la = g.attributes.position.array, cnt = la.length / 3, SM = FW_UV_SCALE[uvMode];
+      let rmax = 0; for (let i = 0; i < cnt; i++) { const rr = Math.hypot(la[i * 3], la[i * 3 + 2]); if (rr > rmax) rmax = rr; }
+      const nAround = Math.max(1, Math.round(2 * Math.PI * rmax * SM));
+      cylUV = new Float32Array(cnt * 2);
+      for (let vi = 0; vi < cnt; vi++) {
+        const lx = la[vi * 3], ly = la[vi * 3 + 1], lz = la[vi * 3 + 2];
+        cylUV[vi * 2] = (Math.atan2(lx, lz) / (2 * Math.PI) + 0.5) * nAround;
+        cylUV[vi * 2 + 1] = ly * SM;
+      }
+    }
     if (matrix) g.applyMatrix4(matrix);
     if (!g.attributes.normal) g.computeVertexNormals();
     let b = this.buckets.get(matKey); if (!b) { b = { list: [], count: 0 }; this.buckets.set(matKey, b); }
-    const p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv;
-    b.list.push({ p: p.array.slice(), n: n.array.slice(), u: u ? u.array.slice() : new Float32Array(p.count * 2), s: seed });
+    const p = g.attributes.position, n = g.attributes.normal;
+    if (!seed) {
+      const me = matrix ? matrix.elements : null;
+      const k = (me ? me[12] * 13.7 + me[13] * 7.3 + me[14] * 5.1 : 0) + p.count * 0.017 + (matKey ? matKey.length * 0.23 : 0) + (fwBatchSeedSeq++) * 0.731;
+      seed = 1.0 + ((Math.abs(Math.round(k * 131.0)) % 997) / 996) * 8.0;
+    }
+    let uvArr;
+    if (cylUV) {
+      uvArr = cylUV;
+    } else if (uvMode && FW_UV_SCALE[uvMode]) {
+      const cnt = p.count, pa = p.array, na = n.array, SM = FW_UV_SCALE[uvMode];
+      uvArr = new Float32Array(cnt * 2);
+      for (let vi = 0; vi < cnt; vi++) {
+        const i3 = vi * 3, x = pa[i3], y = pa[i3 + 1], z = pa[i3 + 2];
+        let nx = na[i3], ny = na[i3 + 1], nz = na[i3 + 2];
+        const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+        let uu, vv;
+        if (uvMode === 'roof') {
+          // 沿屋檐水平方向 u 与沿坡面方向 v 做世界投影：斜屋面 / 山墙 / 圆锥塔顶都得到统一大小、沿坡搭接的瓦片
+          let tx = nz, tz = -nx; const tl = Math.hypot(tx, tz);
+          if (tl < 0.08) { uu = x * SM; vv = z * SM; }
+          else {
+            tx /= tl; tz /= tl;
+            let bx = ny * tz, by = nz * tx - nx * tz, bz = -ny * tx;
+            const bl = Math.hypot(bx, by, bz) || 1; bx /= bl; by /= bl; bz /= bl;
+            uu = (x * tx + z * tz) * SM; vv = (x * bx + y * by + z * bz) * SM;
+          }
+        } else {
+          // 砖石 / 红砖 / 木作：按法线主轴做三向世界投影，墙面、柱面、山花、小盒子共享同一套真实尺度
+          const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+          if (ay > ax * 0.8 && ay > az * 0.8) { uu = x * SM; vv = z * SM; }
+          else if (ax > az) { uu = z * SM; vv = y * SM; }
+          else { uu = x * SM; vv = y * SM; }
+        }
+        uvArr[vi * 2] = uu; uvArr[vi * 2 + 1] = vv;
+      }
+    } else {
+      const u = g.attributes.uv;
+      uvArr = u ? u.array.slice() : new Float32Array(p.count * 2);
+    }
+    b.list.push({ p: p.array.slice(), n: n.array.slice(), u: uvArr, s: seed });
     b.count += p.count; g.dispose();
   }
   build(mats, parent, castShadow = false) {
@@ -2778,8 +3141,8 @@ Object.assign(MATS, {
   glassDome: std({ color: 0x1f6f72, roughness: .18, metalness: .35, emissive: 0x0c4a4f, emissiveIntensity: .85, transparent: true, opacity: .92 }),
   tileRed: roofMat(0xa14a30, 0x190a06),
   tileOrange: roofMat(0xb25c34, 0x1a0c07),
-  shutter: std({ color: 0x2f4a3a, roughness: .7, metalness: .05 }),
-  brickRed: std({ color: 0x8a3b2a, roughness: .85 }),
+  shutter: woodMat(0x406751, { roughness: .92, metalness: .05 }),
+  brickRed: brickMat(0xb85a43),
   flagBlue: std({ color: 0x2a4488, roughness: .7, emissive: 0x0c142e, emissiveIntensity: .35 }),
   flagWhite: std({ color: 0xeeeae0, roughness: .7, emissive: 0x2a2a28, emissiveIntensity: .3 }),
   flagRed: std({ color: 0xb5372f, roughness: .7, emissive: 0x300b09, emissiveIntensity: .35 }),
@@ -2938,14 +3301,24 @@ function fwWeatherStd(mat, tag, kind, opt) {
           ${SNOW_STD}
         }`;
   }
+  // 同一材质被合批到不同墙段 / 屋面 / 柱子 / 花坛时：按 aSeed 做轻微明暗与冷暖差异，
+  // 让“同一套材质”的构件不再像复制粘贴（与贴图逐砖、逐瓦差异叠加）
+  body = body.replace('{\n', `{
+          float fwSdA = fract(sin(vFwSeed * 17.13 + 0.7) * 43758.5453);
+          float fwSdB = fract(sin(vFwSeed * 7.31 + 2.3) * 24634.6345);
+          float fwSeedOn = step(0.001, vFwSeed);
+          vec3 fwPartTint = (0.86 + 0.26 * fwSdA) * mix(vec3(1.0), vec3(1.045, 1.0, 0.94), fwSdB * 0.85);
+          diffuseColor.rgb *= mix(vec3(1.0), fwPartTint, fwSeedOn);
+          roughnessFactor = clamp(roughnessFactor * mix(1.0, 0.86 + 0.27 * fwSdB, fwSeedOn), 0.03, 1.0);
+`);
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uMudTex = { value: fwMudMaskTex };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNrm;')
+      .replace('#include <common>', '#include <common>\nattribute float aSeed; varying float vFwSeed; varying vec3 vWPos; varying vec3 vWNrm;')
       .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  vWNrm = normalize(mat3(modelMatrix) * objectNormal);')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFwSeed = aSeed; vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNrm; uniform sampler2D uMudTex;\n' + FW_W_NOISE)
+      .replace('#include <common>', '#include <common>\nvarying float vFwSeed; varying vec3 vWPos; varying vec3 vWNrm; uniform sampler2D uMudTex;\n' + FW_W_NOISE)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>' + body);
   };
   mat.customProgramCacheKey = () => 'fwWeather_' + tag + (snow ? '_alpine' : '') + '_' + kind;
@@ -2955,7 +3328,7 @@ function fwWeatherStd(mat, tag, kind, opt) {
 function fwWeatherBasic(mat, tag, kind) {
   if (!QLT.extraDetail || !mat || !mat.isMeshBasicMaterial) return;
   if (mat.userData.fwWeather) return;
-  const body = kind === 'city' ? `
+  let body = kind === 'city' ? `
         {
           // 城市楼群 / 玻璃幕墙：按世界位置做整栋明暗 + 雨痕脏污 + 竖向水渍，避免每栋楼一个样
           float ty = vWPos.y, txz = vWPos.x + vWPos.z * 0.37;
@@ -2972,12 +3345,16 @@ function fwWeatherBasic(mat, tag, kind) {
           float gy = smoothstep(0.0, 90.0, vWPos.y);
           diffuseColor.rgb *= 0.82 + 0.34 * r1 + 0.10 * (r2 - 0.5) + 0.06 * gy;
         }`;
+  body = body.replace('{\n', `{
+          float fwSdA = fract(sin(vFwSeed * 17.13 + 0.7) * 43758.5453);
+          diffuseColor.rgb *= mix(1.0, 0.84 + 0.32 * fwSdA, step(0.001, vFwSeed));
+`);
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', '#include <common>\nattribute float aSeed; varying float vFwSeed; varying vec3 vWPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFwSeed = aSeed; vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\n' + FW_W_NOISE)
+      .replace('#include <common>', '#include <common>\nvarying float vFwSeed; varying vec3 vWPos;\n' + FW_W_NOISE)
       .replace('#include <color_fragment>', '#include <color_fragment>' + body);
   };
   mat.customProgramCacheKey = () => 'fwWeatherBasic_' + tag + '_' + kind;
@@ -3374,17 +3751,18 @@ function gyInstallWebGL() {
     mat.onBeforeCompile = (shader) => {
       if (GY_MUD) shader.uniforms.uMudTex = { value: fwMudMaskTex };
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vGyW; varying vec3 vGyN;')
+        .replace('#include <common>', '#include <common>\nattribute float aSeed; varying float vGySeed; varying vec3 vGyW; varying vec3 vGyN;')
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  vGyN = normalize(mat3(modelMatrix) * objectNormal);')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vGyW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vGySeed = aSeed; vGyW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vGyW; varying vec3 vGyN;\n' + NOISE + GY_MUD_DECL)
+        .replace('#include <common>', '#include <common>\nvarying float vGySeed; varying vec3 vGyW; varying vec3 vGyN;\n' + NOISE + GY_MUD_DECL)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         {
           vec3 wn = normalize(vGyN);
           float tx = abs(wn.x) > abs(wn.z) ? vGyW.z : vGyW.x;
           float ty = vGyW.y;
           float mott = 0.94 + (gyFbm(vec2(tx, ty) * 0.17 + 3.7) - 0.5) * ${A.toFixed(3)} + (gyFbm(vec2(tx, ty) * 0.83 + 9.1) - 0.5) * ${A.toFixed(3)} * 0.55;
+          mott *= mix(1.0, 0.86 + 0.27 * fract(sin(vGySeed * 17.13 + 0.7) * 43758.5453), step(0.001, vGySeed));
           float vert = 1.0 - smoothstep(0.55, 0.9, abs(wn.y));
           if (vert > 0.001) {
             float ry = ty / ${CH.toFixed(3)};
@@ -3419,11 +3797,11 @@ function gyInstallWebGL() {
     mat.userData.gyShader = true;
     mat.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vGyW; varying vec3 vGyN;')
+        .replace('#include <common>', '#include <common>\nattribute float aSeed; varying float vGySeed; varying vec3 vGyW; varying vec3 vGyN;')
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  vGyN = normalize(mat3(modelMatrix) * objectNormal);')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vGyW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vGySeed = aSeed; vGyW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vGyW; varying vec3 vGyN;\n' + NOISE)
+        .replace('#include <common>', '#include <common>\nvarying float vGySeed; varying vec3 vGyW; varying vec3 vGyN;\n' + NOISE)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         {
           vec3 wn = normalize(vGyN);
@@ -3436,7 +3814,8 @@ function gyInstallWebGL() {
           float seam = mix(0.60, 1.0, smoothstep(0.0, 0.055, min(fx, 1.0 - fx)));
           float th = gyHash(vec2(cx, row));
           float wet = gyFbm(vec2(tx, vGyW.y) * 0.21 + 5.0);
-          diffuseColor.rgb *= lip * seam * (0.78 + 0.32 * th) * (0.86 + 0.26 * wet);
+          float gRSeed = fract(sin(vGySeed * 13.7 + 3.1) * 43758.5453);
+          diffuseColor.rgb *= lip * seam * (0.78 + 0.32 * th) * (0.86 + 0.26 * wet) * mix(1.0, 0.86 + 0.26 * gRSeed, step(0.001, vGySeed));
           roughnessFactor = clamp(roughnessFactor * (0.72 + 0.5 * wet), 0.05, 1.0);
         }`);
     };
