@@ -1933,6 +1933,36 @@ function addFlag(x, y, z, size, flag) {
 
 /* —— 四方塔楼：隅石咬角 + 石托挑檐 + 垛口，屋顶可选四坡尖顶 / 陡峭山墙 / 平顶瞭望塔 ——
    真实城堡并非只有圆筒塔：方塔的直线、转角与山墙，是打破“一排甜筒”的关键 */
+// —— 哥特式石窗框：两侧石立框 + 外挑窗台 + 尖拱窗楣 + 拱心石（用于圆塔、方塔、主堡长窗，对齐三视图资产里的石雕窗套）
+function fwGothicWindowFrame(px, py, pz, w, h, ry, mat = 'stoneTrim') {
+  const tx = Math.cos(ry), tz = -Math.sin(ry);     // 窗面水平切线
+  const nx = Math.sin(ry), nz = Math.cos(ry);      // 窗面外法线
+  const put = (lx, ly, lz, sx, sy, sz, rz = 0, m = mat) => {
+    const g = G.box(sx, sy, sz);
+    if (rz) g.rotateZ(rz);
+    g.rotateY(ry);
+    g.translate(px + tx * lx + nx * lz, py + ly, pz + tz * lx + nz * lz);
+    B.add(g, m);
+  };
+  const th = Math.min(0.17, Math.max(0.085, w * 0.105));
+  const half = w * 0.5 + th * 0.58;
+  if (w < 0.34) return;
+  // 两侧石立框
+  put(-half, 0.02, 0.055, th, h + th * 1.15, 0.15);
+  put( half, 0.02, 0.055, th, h + th * 1.15, 0.15);
+  // 外挑窗台 + 两个小石托
+  put(0, -(h * 0.5 + th * 0.86), 0.13, w + th * 2.8, th * 1.15, 0.27, 0, 'stoneCream');
+  put(-w * 0.30, -(h * 0.5 + th * 2.18), 0.10, th * 0.85, th * 1.55, 0.18);
+  put( w * 0.30, -(h * 0.5 + th * 2.18), 0.10, th * 0.85, th * 1.55, 0.18);
+  // 尖拱窗楣：两段斜向压顶石 + 拱心石
+  const aw = Math.min(h * 0.40, w * 0.86);
+  const ar = Math.atan2(aw, half);
+  const al = Math.hypot(half, aw) + th * 0.45;
+  const cy = h * 0.5 + aw * 0.5;
+  put(-half * 0.5, cy, 0.072, al, th * 1.0, 0.16,  ar);
+  put( half * 0.5, cy, 0.072, al, th * 1.0, 0.16, -ar);
+  put(0, h * 0.5 + aw + th * 0.12, 0.082, th * 1.45, th * 1.45, 0.19, Math.PI / 4, 'stoneCream');
+}
 function buildSquareTower(o) {
   const x = o.x, z = o.z, w = o.w || (o.r ? o.r * 1.72 : 4.2), h = o.h, y0 = o.y0 ?? BASE;
   const roofH = (o.roofH ?? w * 1.55) * 0.96;
@@ -1963,6 +1993,14 @@ function buildSquareTower(o) {
     for (const s of [-1, 1]) {
       B.add(G.box(0.34, 0.44, 0.42), 'stoneTrim', T(x + t, topY - 0.7, z + s * (w / 2 + 0.13)));
       B.add(G.box(0.42, 0.44, 0.34), 'stoneTrim', T(x + s * (w / 2 + 0.13), topY - 0.7, z + t));
+    }
+  }
+  // 檐下机械射孔暗格：垛口石托之间的一排深色小拱口，让挑檐不是光板一块
+  for (let i = 0; i < cN; i++) {
+    const t = (i + 0.5) / cN * w - w / 2;
+    for (const s of [-1, 1]) {
+      B.add(G.box(0.26, 0.30, 0.12), 'stoneGrey', T(x + t, topY - 0.42, z + s * (w / 2 + 0.05)));
+      B.add(G.box(0.12, 0.30, 0.26), 'stoneGrey', T(x + s * (w / 2 + 0.05), topY - 0.42, z + t));
     }
   }
   // 挑檐台 + 垛口
@@ -2080,8 +2118,9 @@ function buildSquareTower(o) {
       const wy = y0 + h * f, n = w > 4.2 ? 3 : 2, gap = w * 0.27;
       for (let i = 0; i < n; i++) {
         const off = (i - (n - 1) / 2) * gap;
-        B.add(G.plane(ww, wh), wm, T(fx + tx * off, wy, fz + tz * off, 0, ry, 0));
-        B.add(G.box(tx ? ww * 1.3 : 0.22, 0.16, tz ? ww * 1.3 : 0.22), 'stoneTrim', T(fx + tx * off + nx * 0.08, wy - wh / 2 - 0.08, fz + tz * off + nz * 0.08, 0, ry, 0));
+        const wx = fx + tx * off, wy2 = wy, wz = fz + tz * off;
+        B.add(G.plane(ww, wh), wm, T(wx, wy2, wz, 0, ry, 0));
+        fwGothicWindowFrame(wx, wy2, wz, ww, wh, ry, 'stoneTrim');
       }
     }
     // 正背两面的山花圆窗
@@ -2125,6 +2164,14 @@ function buildTower(o) {
   const eaveOuter = showMerlons ? 1.58 : 1.44;
   const eaveProf = [[r * 1.08, 0.0], [r * 1.16, 0.12], [r * 1.30, 0.30], [r * (eaveOuter - 0.10), 0.44], [r * eaveOuter, 0.49], [r * (eaveOuter - 0.02), 0.55], [r * 1.34, 0.58]];
   B.add(lathe(eaveProf, 28), 'stoneTrim', T(x, y0 + h - 0.02, z));
+  // 钟形挑檐下沿的一圈机械射孔暗格（两托石之间的黑影），让出挑层次更像真实中世纪塔楼
+  {
+    const slotN = Math.max(8, Math.round(TAU * r / 0.72));
+    for (let i = 0; i < slotN; i++) {
+      const a = (i + 0.5) / slotN * TAU;
+      B.add(G.box(0.24, 0.20, 0.11), 'stoneGrey', T(x + Math.cos(a) * r * 1.155, y0 + h + 0.105, z + Math.sin(a) * r * 1.155, 0, -(a + Math.PI / 2), 0));
+    }
+  }
   B.add(G.torusX(r * (eaveOuter - 0.075), 0.075, 6, 30), 'gold', T(x, y0 + h + 0.53, z));
   if (showMerlons) {
     // 大塔：垛口移到外挑檐台外缘，围成一圈真实可站的檐廊女儿墙（压顶石 + 垛口 + 托座）
@@ -2209,7 +2256,9 @@ function buildTower(o) {
         if (rndC() < 0.12) continue;
         const a = i / cnt * TAU + (ri ? Math.PI / cnt : 0);
         const rr = r * (1 - 0.045 * f) + 0.035;
-        B.add(G.plane(ww, wh), wm, T(x + Math.cos(a) * rr, y0 + h * f, z + Math.sin(a) * rr, 0, Math.PI / 2 - a, 0));
+        const wx = x + Math.cos(a) * rr, wy = y0 + h * f, wz = z + Math.sin(a) * rr, wry = Math.PI / 2 - a;
+        B.add(G.plane(ww, wh), wm, T(wx, wy, wz, 0, wry, 0));
+        fwGothicWindowFrame(wx, wy, wz, ww, wh, wry, 'stoneTrim');
       }
     });
   }
@@ -2275,7 +2324,7 @@ function buildKeep() {
   B.add(G.box(17.1, 1.05, 17.1), 'stoneCream', T(cx, BASE + kh - 0.1, cz));
   // 正面 / 背面 / 侧面长窗
   const zF = cz + 7.53, zB = cz - 7.53, xR = cx + 7.53, xL = cx - 7.53;
-  const lancet = (mat, px, py, pz, w, h, ry) => B.add(G.plane(w, h), mat, T(px, py, pz, 0, ry, 0));
+  const lancet = (mat, px, py, pz, w, h, ry) => { B.add(G.plane(w, h), mat, T(px, py, pz, 0, ry, 0)); fwGothicWindowFrame(px, py, pz, w, h, ry, 'stoneTrim'); };
   // 正面（+Z）与背面（-Z）
   for (const [pz, ry] of [[zF, 0], [zB, Math.PI]]) {
     for (const dx of [-4.35, 0, 4.35]) lancet('winWarm', cx + dx, BASE + 13.0, pz, 1.75, 5.4, ry);
