@@ -729,7 +729,7 @@ const QLT = {
   // —— 桌面高档专属：不再省着花，深挖递归细节 + 补齐缺失效果（手机档这些全部关闭，保持原预算不变） ——
   extraDetail: !IS_MOBILE_DEVICE,  // 递归细化：窗棂/滴水/牛腿/冰棱/氛围微粒 + 做旧/泥浆/积雪 GLSL + 泥浆遮罩贴图
   ssao: !IS_MOBILE_DEVICE,         // 环境光遮蔽 SSAO（复用主 RenderPass 深度，零额外场景渲染）
-  godRays: !IS_MOBILE_DEVICE,      // 体积光：月光径向 god-ray 散射
+  godRays: false,                  // 已移除：radial god-ray 会让亮文字/礼花/烟雾拖出明显光柱拖尾
 };
 let rot90 = false;
 let VIEW_W = window.innerWidth, VIEW_H = window.innerHeight;
@@ -6359,36 +6359,16 @@ composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 // 调色放在 OutputPass 之后的显示空间：S 曲线对比、冷暗部/暖高光分离、轻微提饱和、暗角与细颗粒
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uSpeed: { value: 0 }, uAspect: { value: VIEW_W / VIEW_H }, uContrast: { value: LOOK.contrast }, uSat: { value: LOOK.saturation }, uGod: { value: 0 }, uMoonUv: { value: new THREE.Vector2(0.35, 0.72) } },
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uSpeed: { value: 0 }, uAspect: { value: VIEW_W / VIEW_H }, uContrast: { value: LOOK.contrast }, uSat: { value: LOOK.saturation } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float uTime; uniform float uSpeed; uniform float uAspect; uniform float uContrast; uniform float uSat; varying vec2 vUv;
-    ${QLT.extraDetail ? 'uniform float uGod; uniform vec2 uMoonUv;' : ''}
     float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     void main(){
       vec2 uv = vUv; vec2 c = uv - 0.5; float r2 = dot(c, c);
       // 保持画面几何原样：不做桶形畸变 / 径向色散（会把月亮拉成椭圆、把 castle 边缘拉虚）
-      // 注：运动模糊已移除（桌面档不再做任何重投影/多采样拖影，避免亮火星串点/闪烁）
-      // 桌面高档：体积光（月光径向 god-ray，16 采样；只有高亮区才散射出光柱）
-      ${QLT.extraDetail ? `vec3 col = texture2D(tDiffuse, uv).rgb;
-      if (uGod > 0.002) {
-        vec2 toLight = uMoonUv - uv;
-        float distL = length(toLight);
-        // 20 个等距采样、不用任何随机抖动（也不带 uTime）：既没有逐帧噪点闪，也没有固定抖动在慢速漂移镜头下的“沙沙”蠕动
-        vec3 shaft = vec3(0.0);
-        float wsum = 0.0;
-        for (int gi = 0; gi < 20; gi++) {
-          float t = (float(gi) + 0.5) / 20.0;
-          vec2 p = uv + toLight * t * 0.88;
-          float w = (1.0 - t) * (1.0 - t) + 0.06;
-          vec3 s = texture2D(tDiffuse, clamp(p, vec2(0.001), vec2(0.999))).rgb;
-          float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
-          shaft += s * smoothstep(0.76, 0.99, lum) * w;
-          wsum += w;
-        }
-        shaft /= max(wsum, 1e-4);
-        col += shaft * uGod * (0.62 + 0.38 * smoothstep(0.0, 0.7, distL)) * vec3(0.72, 0.82, 1.0);
-      }` : `vec3 col = texture2D(tDiffuse, uv).rgb;`}
+      // 运动模糊与径向 god-ray 均已移除：任何沿运动/径向的多采样都会在亮文字、礼花与烟雾上产生严重拖尾
+      vec3 col = texture2D(tDiffuse, uv).rgb;
       // 电影感 S 曲线（轻柔，不压死夜空细节）
       vec3 s = col * col * (3.0 - 2.0 * col);
       col = mix(col, s, 0.20 * uContrast);
@@ -6427,8 +6407,7 @@ let BLOOM_Q = QLT.bloomScale;
   composer.setSize(VIEW_W, VIEW_H);
 })();
 
-// —— 桌面高档 FX 状态更新：SSAO 投影矩阵 / 体积光月球屏幕坐标（运动模糊已整段移除）——
-const _fxMoon = new THREE.Vector3();
+// —— 桌面高档 FX 状态更新：SSAO 投影矩阵 / 分辨率（运动模糊与 god-ray 已整段移除）——
 function updateDesktopFx() {
   if (!QLT.extraDetail) return;
   camera.updateMatrixWorld();
@@ -6437,12 +6416,6 @@ function updateDesktopFx() {
     ssaoPass.uniforms.uProjInv.value.copy(camera.projectionMatrixInverse);
     ssaoPass.uniforms.uResolution.value.set(composer.renderTarget2.width, composer.renderTarget2.height);
   }
-  if (QLT.godRays) {
-    moon.getWorldPosition(_fxMoon); _fxMoon.project(camera);
-    const vis = (_fxMoon.z < 1 && _fxMoon.z > -1) ? clamp((1.35 - Math.abs(_fxMoon.x)) * 3.0, 0, 1) * clamp((1.35 - Math.abs(_fxMoon.y)) * 3.0, 0, 1) : 0;
-    gradePass.uniforms.uMoonUv.value.set(_fxMoon.x * 0.5 + 0.5, _fxMoon.y * 0.5 + 0.5);
-    gradePass.uniforms.uGod.value = 0.48 * vis;
-  } else gradePass.uniforms.uGod.value = 0;
 }
 
 /* =========================================================================
@@ -7128,7 +7101,7 @@ window.__CASTLE__ = {
   pull: { p0: _PULL_P0, q0: _PULL_Q0, q1: FAR_QUAT, tangent: PULL_TANGENT, get alpha() { return PULL_ALPHA; }, get spinP() { return PULL_SPIN_P; } },
   fit: { get narrow() { return viewNarrow; }, get textSx() { return TL[0] ? TL[0].sx : 1; }, get farFov() { return farFovDyn; }, apply: applyViewFit },
   trees: treeStats,
-  quality: { get tier() { return QLT.tier; }, get dpr() { return +dynDpr.toFixed(2); }, get cap() { return DPR_CAP; }, get bloomScale() { return BLOOM_Q; }, get shadowFrozen() { return moonLight.shadow.autoUpdate === false; }, get ssao() { return !!ssaoPass; }, get detail() { return QLT.extraDetail; }, get god() { return gradePass.uniforms.uGod ? +gradePass.uniforms.uGod.value.toFixed(3) : 0; } },
+  quality: { get tier() { return QLT.tier; }, get dpr() { return +dynDpr.toFixed(2); }, get cap() { return DPR_CAP; }, get bloomScale() { return BLOOM_Q; }, get shadowFrozen() { return moonLight.shadow.autoUpdate === false; }, get ssao() { return !!ssaoPass; }, get detail() { return QLT.extraDetail; }, get god() { return 0; } },
   fx: { get ssao() { return ssaoPass; }, get grade() { return gradePass; } },
   get time() { return simTime; }, set time(v) { simTime = v; timeU.value = v; },
   pause(v = true) { paused = v; }, setMode, triggerFinale,
