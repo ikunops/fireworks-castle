@@ -1152,6 +1152,236 @@ const woodTex = makeCanvasTex(TEX2_SZ, TEX2_SZ, (g, w, h) => {
   for (let i = 0; i < nDots; i++) { g.fillStyle = r() > 0.5 ? 'rgba(40,24,10,.08)' : 'rgba(255,250,240,.06)'; const s2 = (0.6 + r() * 1.5) * sc; g.fillRect(r() * w, r() * h, s2, s2); }
 }, { repeat: [1, 1] });
 
+// —— 大理石纹理（灰白底 + 分叉矿脉 + 柔和色带）
+const marbleTex = makeCanvasTex(TEX2_SZ, TEX2_SZ, (g, w, h) => {
+  const r = mulberry32(131);
+  const sc = w / 512;
+  g.fillStyle = '#e2e0db'; g.fillRect(0, 0, w, h);
+  // 大块冷暖云纹
+  for (let i = 0; i < 16; i++) {
+    const x = r() * w, y = r() * h, rx = (50 + r() * 130) * sc, ry = (25 + r() * 80) * sc;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rx);
+    const cool = r() > 0.5;
+    gr.addColorStop(0, cool ? `rgba(196,204,214,${(0.12 + r() * 0.10).toFixed(3)})` : `rgba(236,228,208,${(0.10 + r() * 0.10).toFixed(3)})`);
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.save(); g.translate(x, y); g.scale(1, ry / rx); g.translate(-x, -y); g.fillStyle = gr; g.fillRect(x - rx, y - rx, rx * 2, rx * 2); g.restore();
+  }
+  // 分叉矿脉（跨边界按 x±w / y±h 复制保持可循环）
+  const drawVein = (x0, y0, ang0, len, lw, alpha, col) => {
+    for (let ox = -w; ox <= w; ox += w) for (let oy = -h; oy <= h; oy += h) {
+      const rb = mulberry32(Math.round(Math.abs(x0 * 131 + y0 * 977 + len * 31) * 1000) + 7);
+      let x = x0 + ox, y = y0 + oy, ang = ang0;
+      g.beginPath(); g.moveTo(x, y);
+      for (let st = 0; st < 34; st++) {
+        ang += (rb() - 0.5) * 0.42; const seg = (len / 34) * (0.6 + rb() * 0.8);
+        x += Math.cos(ang) * seg; y += Math.sin(ang) * seg; g.lineTo(x, y);
+        if (rb() < 0.10) { // 分叉细脉
+          const ba = ang + (rb() > 0.5 ? 0.7 : -0.7); g.moveTo(x, y);
+          g.lineTo(x + Math.cos(ba) * seg * 2.4, y + Math.sin(ba) * seg * 2.4); g.moveTo(x, y);
+        }
+      }
+      g.strokeStyle = col; g.globalAlpha = alpha; g.lineWidth = lw; g.lineCap = 'round'; g.stroke(); g.globalAlpha = 1;
+    }
+  };
+  for (let i = 0; i < 14; i++) {
+    const x = r() * w, y = r() * h, ang = (r() - 0.5) * 1.8 + (r() > 0.5 ? 0.5 : 2.6), len = w * (0.35 + r() * 0.7);
+    drawVein(x, y, ang, len, (1.2 + r() * 2.2) * sc, 0.18 + r() * 0.20, r() > 0.5 ? 'rgba(104,110,120,1)' : 'rgba(132,126,116,1)');
+  }
+  for (let i = 0; i < 22; i++) {
+    const x = r() * w, y = r() * h, ang = r() * TAU, len = w * (0.12 + r() * 0.3);
+    drawVein(x, y, ang, len, (0.5 + r() * 0.8) * sc, 0.10 + r() * 0.14, 'rgba(150,156,166,1)');
+  }
+  const nDots = Math.round(2200 * (w / 512) * (w / 512));
+  for (let i = 0; i < nDots; i++) { g.fillStyle = r() > 0.5 ? 'rgba(90,94,102,.10)' : 'rgba(255,255,255,.18)'; const s2 = (0.6 + r() * 1.3) * sc; g.fillRect(r() * w, r() * h, s2, s2); }
+}, { repeat: [1, 1] });
+
+// —— 金属纹理（中性拉丝/锤痕/细划痕/点蚀/氧化斑）：供鎏金、黄铜、锻铁等金属共用
+const metalTex = makeCanvasTex(TEX2_SZ, TEX2_SZ, (g, w, h) => {
+  const r = mulberry32(211);
+  const sc = w / 512;
+  g.fillStyle = '#bcbcb8'; g.fillRect(0, 0, w, h);
+  // 大块氧化 / 锤打明暗
+  for (let i = 0; i < 36; i++) {
+    const x = r() * w, y = r() * h, rad = (18 + r() * 68) * sc;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    const dark = r() > 0.45;
+    gr.addColorStop(0, dark ? `rgba(42,40,36,${(0.06 + r() * 0.10).toFixed(3)})` : `rgba(242,238,226,${(0.05 + r() * 0.09).toFixed(3)})`);
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    for (let ox = -w; ox <= w; ox += w) for (let oy = -h; oy <= h; oy += h) {
+      const gx = x + ox, gy = y + oy; if (gx + rad < 0 || gx - rad > w || gy + rad < 0 || gy - rad > h) continue;
+      g.fillStyle = gr; g.fillRect(gx - rad, gy - rad, rad * 2, rad * 2);
+    }
+  }
+  // 拉丝细纹 / 划痕
+  for (let i = 0; i < 220; i++) {
+    const y = r() * h, x = r() * w, len = (20 + r() * 120) * sc, slope = (r() - 0.5) * 4;
+    g.strokeStyle = r() > 0.5 ? `rgba(255,250,235,${(0.03 + r() * 0.06).toFixed(3)})` : `rgba(20,20,22,${(0.03 + r() * 0.07).toFixed(3)})`;
+    g.lineWidth = (0.5 + r() * 1.1) * sc; g.beginPath(); g.moveTo(x, y); g.lineTo(x + len, y + slope * sc); g.stroke();
+  }
+  // 点蚀 / 锤击凹点
+  for (let i = 0; i < 240; i++) {
+    const x = r() * w, y = r() * h, rad = (0.8 + r() * 2.4) * sc;
+    g.fillStyle = `rgba(24,23,22,${(0.10 + r() * 0.18).toFixed(3)})`; g.beginPath(); g.arc(x, y, rad, 0, TAU); g.fill();
+    g.fillStyle = `rgba(250,246,232,${(0.06 + r() * 0.08).toFixed(3)})`; g.beginPath(); g.arc(x - rad * 0.4, y - rad * 0.4, rad * 0.6, 0, TAU); g.fill();
+  }
+  const nDots = Math.round(3200 * (w / 512) * (w / 512));
+  for (let i = 0; i < nDots; i++) { g.fillStyle = r() > 0.5 ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.07)'; const s2 = (0.5 + r() * 1.2) * sc; g.fillRect(r() * w, r() * h, s2, s2); }
+}, { repeat: [1, 1] });
+
+// —— 枝叶丛纹理（中性灰绿明暗：叶片团块、细碎叶点、深色缝隙）
+const foliageTex = makeCanvasTex(TEX2_SZ, TEX2_SZ, (g, w, h) => {
+  const r = mulberry32(307);
+  const sc = w / 512;
+  g.fillStyle = '#8f9888'; g.fillRect(0, 0, w, h);
+  // 深色叶隙 / 团簇
+  for (let i = 0; i < 70; i++) {
+    const x = r() * w, y = r() * h, rad = (14 + r() * 38) * sc;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, `rgba(28,38,26,${(0.10 + r() * 0.16).toFixed(3)})`); gr.addColorStop(1, 'rgba(28,38,26,0)');
+    for (let ox = -w; ox <= w; ox += w) for (let oy = -h; oy <= h; oy += h) {
+      const gx = x + ox, gy = y + oy; if (gx + rad < 0 || gx - rad > w || gy + rad < 0 || gy - rad > h) continue;
+      g.fillStyle = gr; g.fillRect(gx - rad, gy - rad, rad * 2, rad * 2);
+    }
+  }
+  // 叶片簇：大量小椭圆 + 亮面/暗面
+  for (let i = 0; i < 2600; i++) {
+    const x = r() * w, y = r() * h, rx = (1.6 + r() * 4.6) * sc, ry = rx * (0.38 + r() * 0.35), rot = r() * TAU;
+    const lig = r();
+    const col = lig > 0.58 ? `rgba(218,230,196,${(0.10 + r() * 0.20).toFixed(3)})` : lig > 0.28 ? `rgba(70,88,58,${(0.14 + r() * 0.20).toFixed(3)})` : `rgba(16,26,18,${(0.12 + r() * 0.18).toFixed(3)})`;
+    for (let ox = -w; ox <= w; ox += w) for (let oy = -h; oy <= h; oy += h) {
+      const gx = x + ox, gy = y + oy; if (gx < -8 || gx > w + 8 || gy < -8 || gy > h + 8) continue;
+      g.save(); g.translate(gx, gy); g.rotate(rot); g.fillStyle = col; g.beginPath(); g.ellipse(0, 0, rx, ry, 0, 0, TAU); g.fill(); g.restore();
+    }
+  }
+  const nDots = Math.round(2400 * (w / 512) * (w / 512));
+  for (let i = 0; i < nDots; i++) { g.fillStyle = r() > 0.5 ? 'rgba(255,255,235,.07)' : 'rgba(0,0,0,.12)'; const s2 = (0.6 + r() * 1.5) * sc; g.fillRect(r() * w, r() * h, s2, s2); }
+}, { repeat: [1, 1] });
+
+// —— 砾石/鹅卵石纹理：中性暖灰石子 + 深色土隙、亮面、细沙
+const gravelTex = makeCanvasTex(TEX2_SZ, TEX2_SZ, (g, w, h) => {
+  const r = mulberry32(419);
+  const sc = w / 512;
+  g.fillStyle = '#5e574d'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 1500; i++) {
+    const x = r() * w, y = r() * h, rx = (2.0 + r() * 7.0) * sc, ry = rx * (0.55 + r() * 0.45), rot = r() * TAU;
+    const hue = 28 + (r() - 0.5) * 22, sat = 5 + r() * 14, lig = 36 + r() * 34;
+    for (let ox = -w; ox <= w; ox += w) for (let oy = -h; oy <= h; oy += h) {
+      const gx = x + ox, gy = y + oy; if (gx + rx < 0 || gx - rx > w || gy + ry < 0 || gy - ry > h) continue;
+      g.save(); g.translate(gx, gy); g.rotate(rot);
+      g.fillStyle = `hsla(${hue.toFixed(0)},${sat.toFixed(0)}%,${lig.toFixed(0)}%,0.92)`;
+      g.beginPath(); g.ellipse(0, 0, rx, ry, 0, 0, TAU); g.fill();
+      g.fillStyle = 'rgba(255,250,238,.12)'; g.beginPath(); g.ellipse(-rx * 0.25, -ry * 0.28, rx * 0.5, ry * 0.35, 0, 0, TAU); g.fill();
+      g.fillStyle = 'rgba(0,0,0,.16)'; g.beginPath(); g.ellipse(rx * 0.22, ry * 0.3, rx * 0.55, ry * 0.35, 0, 0, TAU); g.fill();
+      g.restore();
+    }
+  }
+  const nDots = Math.round(6500 * (w / 512) * (w / 512));
+  for (let i = 0; i < nDots; i++) { g.fillStyle = r() > 0.5 ? 'rgba(0,0,0,.12)' : 'rgba(240,232,214,.09)'; const s2 = (0.5 + r() * 1.6) * sc; g.fillRect(r() * w, r() * h, s2, s2); }
+}, { repeat: [1, 1] });
+
+// —— 草地纹理（中性明暗：草簇、细叶、斑驳土色；由顶点色 / 材质色染绿）
+const grassTex = makeCanvasTex(TEX2_SZ, TEX2_SZ, (g, w, h) => {
+  const r = mulberry32(523);
+  const sc = w / 512;
+  g.fillStyle = '#b7bdab'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 40; i++) {
+    const x = r() * w, y = r() * h, rad = (20 + r() * 55) * sc;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, r() > 0.5 ? `rgba(70,82,56,${(0.06 + r() * 0.10).toFixed(3)})` : `rgba(232,236,212,${(0.05 + r() * 0.09).toFixed(3)})`);
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    for (let ox = -w; ox <= w; ox += w) for (let oy = -h; oy <= h; oy += h) { const gx = x + ox, gy = y + oy; if (gx + rad < 0 || gx - rad > w || gy + rad < 0 || gy - rad > h) continue; g.fillStyle = gr; g.fillRect(gx - rad, gy - rad, rad * 2, rad * 2); }
+  }
+  // 草叶：短线簇
+  for (let i = 0; i < 3800; i++) {
+    const x = r() * w, y = r() * h, len = (4 + r() * 11) * sc, ang = -Math.PI / 2 + (r() - 0.5) * 1.1;
+    const light = r() > 0.42;
+    g.strokeStyle = light ? `rgba(228,236,208,${(0.08 + r() * 0.16).toFixed(3)})` : `rgba(38,52,30,${(0.10 + r() * 0.18).toFixed(3)})`;
+    g.lineWidth = (0.7 + r() * 1.2) * sc;
+    for (let ox = -w; ox <= w; ox += w) for (let oy = -h; oy <= h; oy += h) {
+      const gx = x + ox, gy = y + oy; if (gx < -4 || gx > w + 4 || gy < -4 || gy > h + 6) continue;
+      g.beginPath(); g.moveTo(gx, gy); g.quadraticCurveTo(gx + Math.cos(ang) * len * 0.5 + 2, gy + Math.sin(ang) * len * 0.5, gx + Math.cos(ang) * len, gy + Math.sin(ang) * len); g.stroke();
+    }
+  }
+  const nDots = Math.round(4200 * (w / 512) * (w / 512));
+  for (let i = 0; i < nDots; i++) { g.fillStyle = r() > 0.5 ? 'rgba(0,0,0,.10)' : 'rgba(255,255,240,.07)'; const s2 = (0.5 + r() * 1.4) * sc; g.fillRect(r() * w, r() * h, s2, s2); }
+}, { repeat: [1, 1] });
+
+// —— 山岩 / 土壤纹理（中性明暗：岩层带、裂缝、碎石、苔痕）
+const rockTex = makeCanvasTex(TEX2_SZ, TEX2_SZ, (g, w, h) => {
+  const r = mulberry32(631);
+  const sc = w / 512;
+  g.fillStyle = '#bab5aa'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 34; i++) {
+    const y = r() * h, thick = (5 + r() * 26) * sc, amp = (2 + r() * 10) * sc;
+    const light = r() > 0.5, alpha = 0.06 + r() * 0.12;
+    for (let rep = -h; rep <= h; rep += h) {
+      g.beginPath();
+      for (let x = -10; x <= w + 10; x += 14 * sc) {
+        const yy = y + rep + Math.sin(x * 0.02 + i) * amp + Math.sin(x * 0.05 + i * 2.1) * amp * 0.4;
+        if (x === -10) g.moveTo(x, yy); else g.lineTo(x, yy);
+      }
+      g.strokeStyle = light ? `rgba(244,240,228,${alpha.toFixed(3)})` : `rgba(46,42,34,${alpha.toFixed(3)})`;
+      g.lineWidth = thick; g.stroke();
+    }
+  }
+  for (let i = 0; i < 90; i++) {
+    const x = r() * w, y = r() * h, rad = (14 + r() * 55) * sc;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    const light = r() > 0.45;
+    gr.addColorStop(0, light ? `rgba(240,236,220,${(0.08 + r() * 0.12).toFixed(3)})` : `rgba(40,38,32,${(0.08 + r() * 0.14).toFixed(3)})`);
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    for (let ox = -w; ox <= w; ox += w) for (let oy = -h; oy <= h; oy += h) { const gx = x + ox, gy = y + oy; if (gx + rad < 0 || gx - rad > w || gy + rad < 0 || gy - rad > h) continue; g.fillStyle = gr; g.fillRect(gx - rad, gy - rad, rad * 2, rad * 2); }
+  }
+  for (let i = 0; i < 26; i++) { // 裂缝
+    const x = r() * w, y = r() * h; let cx = x, cy = y, ang = r() * TAU;
+    g.strokeStyle = `rgba(28,26,22,${(0.18 + r() * 0.18).toFixed(3)})`; g.lineWidth = (0.7 + r() * 1.4) * sc; g.beginPath(); g.moveTo(cx, cy);
+    for (let k = 0; k < 16; k++) { ang += (r() - 0.5) * 0.8; cx += Math.cos(ang) * 9 * sc; cy += Math.sin(ang) * 9 * sc; g.lineTo(cx, cy); }
+    g.stroke();
+  }
+  const nDots = Math.round(5200 * (w / 512) * (w / 512));
+  for (let i = 0; i < nDots; i++) { g.fillStyle = r() > 0.5 ? 'rgba(0,0,0,.09)' : 'rgba(255,250,235,.07)'; const s2 = (0.5 + r() * 1.5) * sc; g.fillRect(r() * w, r() * h, s2, s2); }
+}, { repeat: [1, 1] });
+
+// —— 织物纹理（细密经纬 + 轻微褶皱，用于旗帜；大小 256/128）
+const TEX4 = IS_MOBILE_DEVICE ? 128 : 256;
+const clothTex = makeCanvasTex(TEX4, TEX4, (g, w, h) => {
+  const r = mulberry32(733);
+  const sc = w / 256;
+  g.fillStyle = '#bfbcb2'; g.fillRect(0, 0, w, h);
+  // 经线 / 纬线
+  for (let i = 0; i < w; i += Math.max(2, Math.round(4 * sc))) {
+    g.fillStyle = 'rgba(255,255,248,.08)'; g.fillRect(i, 0, Math.max(1, 1.2 * sc), h);
+    g.fillStyle = 'rgba(0,0,0,.08)'; g.fillRect(i + Math.max(1, 1.4 * sc), 0, Math.max(1, 1.2 * sc), h);
+  }
+  for (let j = 0; j < h; j += Math.max(2, Math.round(4 * sc))) {
+    g.fillStyle = 'rgba(255,255,248,.06)'; g.fillRect(0, j, w, Math.max(1, 1.1 * sc));
+    g.fillStyle = 'rgba(0,0,0,.07)'; g.fillRect(0, j + Math.max(1, 1.3 * sc), w, Math.max(1, 1.1 * sc));
+  }
+  // 布面褶皱明暗
+  for (let i = 0; i < 16; i++) {
+    const x = r() * w, y = r() * h, rx = (20 + r() * 55) * sc, ry = (10 + r() * 30) * sc;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rx);
+    gr.addColorStop(0, r() > 0.5 ? 'rgba(255,252,238,.07)' : 'rgba(20,20,24,.08)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.save(); g.translate(x, y); g.scale(1, ry / rx); g.translate(-x, -y); g.fillStyle = gr; g.fillRect(x - rx, y - rx, rx * 2, rx * 2); g.restore();
+  }
+  const nDots = Math.round(1400 * (w / 256) * (w / 256));
+  for (let i = 0; i < nDots; i++) { g.fillStyle = r() > 0.5 ? 'rgba(0,0,0,.06)' : 'rgba(255,255,250,.06)'; const s2 = (0.5 + r() * 1.2) * sc; g.fillRect(r() * w, r() * h, s2, s2); }
+}, { repeat: [1, 1] });
+
+// —— 水面波纹高度图（生成法线贴图用；整数周期正弦叠加，可循环）
+const waterTex = makeCanvasTex(IS_MOBILE_DEVICE ? 128 : 256, IS_MOBILE_DEVICE ? 64 : 128, (g, w, h) => {
+  const img = g.createImageData(w, h), d = img.data;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const u = x / w, v = y / h;
+    let val = 0.5 + 0.16 * Math.sin(TAU * (2 * u + 1 * v)) + 0.12 * Math.sin(TAU * (3 * u - 2 * v) + 1.3)
+      + 0.09 * Math.sin(TAU * (5 * u + 3 * v) + 2.4) + 0.07 * Math.sin(TAU * (7 * u - 4 * v) + 0.7)
+      + 0.06 * Math.sin(TAU * (11 * u + 6 * v) + 3.1);
+    const b = Math.max(0, Math.min(255, Math.round(val * 255)));
+    const i = (y * w + x) * 4; d[i] = d[i + 1] = d[i + 2] = b; d[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+}, { srgb: false, repeat: [1, 1] });
+
 // —— 泥浆 / 水渍遮罩贴图（程序化生成）：R=大块泥斑、G=细碎泥点、B=竖向流痕；桌面高档的石材做旧 / 泥浆混合用
 const fwMudMaskTex = makeCanvasTex(256, 256, (g, w, h) => {
   const r = mulberry32(7719);
@@ -1231,14 +1461,21 @@ function makeNormalRoughMaps(srcTex, repeat, opt) {
   for (let i = 0; i < w * h; i++) {
     const l = lum[i];
     const n = Math.sin(i * 12.9898 + 4.1414) * 43758.5453; const rnd = n - Math.floor(n);
-    const lo = opt.kind === 'roof' ? 0.42 : opt.kind === 'wood' ? 0.36 : opt.kind === 'brick' ? 0.50 : 0.52;
-    let v = opt.kind === 'roof'
-      ? 0.78 - (l - 0.5) * 0.52 + (rnd - 0.5) * 0.20
-      : opt.kind === 'wood'
-        ? 0.74 - (l - 0.5) * 0.55 + (rnd - 0.5) * 0.14
-        : opt.kind === 'brick'
-          ? 0.84 - (l - 0.5) * 0.38 + (rnd - 0.5) * 0.14
-          : 0.86 - (l - 0.5) * 0.42 + (rnd - 0.5) * 0.16;
+    const LO = { roof: 0.42, wood: 0.36, brick: 0.50, stone: 0.52, metal: 0.16, marble: 0.18, foliage: 0.58, gravel: 0.72, grass: 0.68, rock: 0.60, cloth: 0.64, water: 0.05 };
+    const lo = LO[opt.kind] != null ? LO[opt.kind] : 0.52;
+    let v;
+    if (opt.kind === 'roof') v = 0.78 - (l - 0.5) * 0.52 + (rnd - 0.5) * 0.20;
+    else if (opt.kind === 'wood') v = 0.74 - (l - 0.5) * 0.55 + (rnd - 0.5) * 0.14;
+    else if (opt.kind === 'brick') v = 0.84 - (l - 0.5) * 0.38 + (rnd - 0.5) * 0.14;
+    else if (opt.kind === 'metal') v = 0.50 - (l - 0.5) * 0.70 + (rnd - 0.5) * 0.20;
+    else if (opt.kind === 'marble') v = 0.32 - (l - 0.5) * 0.28 + (rnd - 0.5) * 0.12;
+    else if (opt.kind === 'foliage') v = 0.82 - (l - 0.5) * 0.34 + (rnd - 0.5) * 0.14;
+    else if (opt.kind === 'gravel') v = 0.94 - (l - 0.5) * 0.24 + (rnd - 0.5) * 0.10;
+    else if (opt.kind === 'grass') v = 0.91 - (l - 0.5) * 0.26 + (rnd - 0.5) * 0.12;
+    else if (opt.kind === 'rock') v = 0.90 - (l - 0.5) * 0.32 + (rnd - 0.5) * 0.12;
+    else if (opt.kind === 'cloth') v = 0.88 - (l - 0.5) * 0.26 + (rnd - 0.5) * 0.12;
+    else if (opt.kind === 'water') v = 0.10 + (rnd - 0.5) * 0.06;
+    else v = 0.86 - (l - 0.5) * 0.42 + (rnd - 0.5) * 0.16;
     v = Math.max(lo, Math.min(0.98, v));
     const b = Math.round(v * 255);
     rd[i * 4] = b; rd[i * 4 + 1] = b; rd[i * 4 + 2] = b; rd[i * 4 + 3] = 255;
@@ -1253,6 +1490,20 @@ const stoneMaps = makeNormalRoughMaps(stoneTex, [1, 1], { kind: 'stone', strengt
 const roofMaps = makeNormalRoughMaps(roofTex, [1, 1], { kind: 'roof', strength: 3.1 });
 const brickMaps = makeNormalRoughMaps(brickTex, [1, 1], { kind: 'brick', strength: 2.5 });
 const woodMaps = makeNormalRoughMaps(woodTex, [1, 1], { kind: 'wood', strength: 1.55 });
+const marbleMaps = makeNormalRoughMaps(marbleTex, [1, 1], { kind: 'marble', strength: 0.95 });
+const metalMaps = makeNormalRoughMaps(metalTex, [1, 1], { kind: 'metal', strength: 1.35 });
+const foliageMaps = makeNormalRoughMaps(foliageTex, [1, 1], { kind: 'foliage', strength: 2.1 });
+const gravelMaps = makeNormalRoughMaps(gravelTex, [1, 1], { kind: 'gravel', strength: 2.4 });
+const grassMaps = makeNormalRoughMaps(grassTex, [1, 1], { kind: 'grass', strength: 1.7 });
+const rockMaps = makeNormalRoughMaps(rockTex, [1, 1], { kind: 'rock', strength: 2.2 });
+const clothMaps = makeNormalRoughMaps(clothTex, [1, 1], { kind: 'cloth', strength: 1.2 });
+const waterMaps = makeNormalRoughMaps(waterTex, [1, 1], { kind: 'water', strength: 3.6 });
+waterMaps.normal.repeat.set(3, 2);
+// 纹理克隆 + 独立重复次数（Canvas 共享，仅 UV 重复不同）
+function cloneTexRepeat(tex, rx, ry) {
+  const t = tex.clone(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry);
+  t.anisotropy = tex.anisotropy || TEX_ANISO; t.needsUpdate = true; return t;
+}
 
 // —— 尖拱长窗（近白色发光贴图，由材质 color 染成暖金 / 冰蓝）
 function makeWindowTexture() {
@@ -1470,6 +1721,58 @@ const brickMat = (color, extra = {}) => {
   m.userData.uvMode = 'brick';
   return m;
 };
+const marbleMat = (color, extra = {}) => {
+  const m = std({
+    map: marbleTex, normalMap: marbleMaps.normal, normalScale: new THREE.Vector2(0.26, 0.26),
+    roughnessMap: marbleMaps.rough, roughness: 1.0, metalness: 0.02, color, ...extra
+  });
+  m.userData.uvMode = 'masonry';
+  return m;
+};
+const metalMat = (color, extra = {}) => {
+  const m = std({
+    map: metalTex, normalMap: metalMaps.normal, normalScale: new THREE.Vector2(0.45, 0.45),
+    roughnessMap: metalMaps.rough, roughness: 1.0, metalness: 0.86, color, ...extra
+  });
+  m.userData.uvMode = 'metal';
+  return m;
+};
+const foliageMat = (color, extra = {}) => {
+  const m = std({
+    map: foliageTex, normalMap: foliageMaps.normal, normalScale: new THREE.Vector2(0.65, 0.65),
+    roughnessMap: foliageMaps.rough, roughness: 1.0, metalness: 0.0, color, ...extra
+  });
+  m.userData.uvMode = 'foliage';
+  return m;
+};
+const gravelMat = (color, extra = {}) => {
+  const m = std({
+    map: gravelTex, normalMap: gravelMaps.normal, normalScale: new THREE.Vector2(0.75, 0.75),
+    roughnessMap: gravelMaps.rough, roughness: 1.0, metalness: 0.02, color, ...extra
+  });
+  m.userData.uvMode = 'gravel';
+  return m;
+};
+const grassMat = (color, extra = {}) => {
+  const m = std({
+    map: grassTex, normalMap: grassMaps.normal, normalScale: new THREE.Vector2(0.52, 0.52),
+    roughnessMap: grassMaps.rough, roughness: 1.0, metalness: 0.0, color, ...extra
+  });
+  m.userData.uvMode = 'grass';
+  return m;
+};
+const clothMat = (color, extra = {}) => {
+  const m = std({
+    map: clothTex, normalMap: clothMaps.normal, normalScale: new THREE.Vector2(0.38, 0.38),
+    roughnessMap: clothMaps.rough, roughness: 1.0, metalness: 0.0, color, ...extra
+  });
+  m.userData.uvMode = 'cloth';
+  return m;
+};
+const waterMat = (color, extra = {}) => std({
+  normalMap: waterMaps.normal, normalScale: new THREE.Vector2(0.26, 0.26),
+  roughness: 0.07, metalness: 0.0, color, ...extra
+});
 const MATS = {
   // 去掉粉彩塑料感：石材降饱和、偏暖石灰岩；法线贴图让砖缝在侧光下真正凹凸
   stonePink:  stoneMat(0xd2b8aa),
@@ -1482,8 +1785,8 @@ const MATS = {
   roofViolet: roofMat(0x4a426c, 0x070612),
   roofTeal:   roofMat(0x2b5f6c, 0x030b0e),
   roofRuby:   roofMat(0x7b4758, 0x0e0609),
-  gold:       std({ color: 0xd9a653, metalness: 0.86, roughness: 0.34, emissive: 0x3a2208, emissiveIntensity: 0.16 }),
-  iron:       std({ color: 0x1c1c26, metalness: 0.68, roughness: 0.46 }),
+  gold:       metalMat(0xd9a653, { metalness: 0.92, roughness: 0.78, emissive: 0x3a2208, emissiveIntensity: 0.08 }),
+  iron:       metalMat(0x343742, { metalness: 0.62, roughness: 1.32 }),
   wood:       woodMat(0x4a2d17, { roughness: 0.95 }),
   woodLight:  woodMat(0x9c6c42, { roughness: 0.90 }),
   lampGlow:   new THREE.MeshBasicMaterial({ color: hdr(3.0, 1.55, 0.52) }),
@@ -1497,7 +1800,7 @@ const MATS = {
    4. 几何合批器（把整座城堡静态网格按材质合并成极少的 draw call）
    ========================================================================= */
 let fwBatchSeedSeq = 1;
-const FW_UV_SCALE = { masonry: 0.139, roof: 0.118, brick: 0.59, wood: 0.42 };
+const FW_UV_SCALE = { masonry: 0.139, roof: 0.118, brick: 0.59, wood: 0.42, metal: 0.86, foliage: 0.82, gravel: 1.05, grass: 0.45, cloth: 0.90 };
 class GeoBatch {
   constructor() { this.buckets = new Map(); }
   add(geo, matKey, matrix, seed = 0) {
@@ -2485,7 +2788,7 @@ function buildIsland() {
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0.0 });
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, color: new THREE.Color(1.12, 1.12, 1.12), map: cloneTexRepeat(rockTex, 18, 18), normalMap: cloneTexRepeat(rockMaps.normal, 18, 18), normalScale: new THREE.Vector2(0.55, 0.55), roughnessMap: cloneTexRepeat(rockMaps.rough, 18, 18), roughness: 1.0, metalness: 0.0 });
   const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.scale.setScalar(WS); mesh.receiveShadow = true; scene.add(mesh);
 }
 buildIsland();
@@ -2860,7 +3163,7 @@ const treeStats = { conifer: 0, broad: 0, bush: 0 };
   const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.86, metalness: 0.0, emissive: 0x03100b, emissiveIntensity: 0.20 });
   const cardBroadMat = new THREE.MeshStandardMaterial({ map: leafCardTex, color: 0xffffff, vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.83, metalness: 0.0, emissive: 0x03120b, emissiveIntensity: 0.30 });
   const cardNeedleMat = new THREE.MeshStandardMaterial({ map: needleCardTex, color: 0xffffff, vertexColors: true, alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.88, metalness: 0.0, emissive: 0x02100a, emissiveIntensity: 0.28 });
-  const barkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.95, metalness: 0.0 });
+  const barkMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(1.18, 1.12, 1.04), vertexColors: true, map: woodTex, normalMap: woodMaps.normal, normalScale: new THREE.Vector2(0.55, 0.55), roughnessMap: woodMaps.rough, roughness: 1.0, metalness: 0.0 });
   const dummy = new THREE.Object3D(), tmpC = new THREE.Color();
   function addInstanced(geo, mat, list, colorFn, withTilt, shadow = true) {
     if (!list.length || !geo) return;
@@ -3146,7 +3449,7 @@ Object.assign(MATS, {
   slateRoof:    roofMat(0x3a4659, 0x050911),
   slateDark:    roofMat(0x222a35, 0x020406),
   copperRoof:   roofMat(0x426f6a, 0x040f0e),
-  goldBright:   std({ color: 0xffd58a, metalness: .82, roughness: .3, emissive: 0x7a4a14, emissiveIntensity: .42 }),
+  goldBright:   metalMat(0xffd58a, { metalness: .90, roughness: .72, emissive: 0x7a4a14, emissiveIntensity: .12 }),
   lampGold:     new THREE.MeshBasicMaterial({ color: hdr(3.25, 2.05, 0.92) }),
   lampWarmWhite:new THREE.MeshBasicMaterial({ color: hdr(2.75, 2.12, 1.5) }),
   lampRed:      new THREE.MeshBasicMaterial({ color: hdr(3.4, 0.32, 0.18) }),
@@ -3158,33 +3461,33 @@ Object.assign(MATS, {
   cityB: new THREE.MeshBasicMaterial({ map: cityTexB }),
   cityC: new THREE.MeshBasicMaterial({ map: cityTexC }),
   cityGlass: new THREE.MeshBasicMaterial({ map: cityTexB, color: new THREE.Color(0.72, 0.96, 1.36) }),
-  hedge:       std({ color: 0x143b24, roughness: .95, metalness: 0 }),
-  hedgeLight:  std({ color: 0x1f5532, roughness: .92, metalness: 0 }),
-  pineDark:    std({ color: 0x0b231d, roughness: 1.0 }),
-  pineMid:     std({ color: 0x12332a, roughness: 1.0 }),
-  marble:      std({ color: 0xe1e2e2, roughness: .34, metalness: .12 }),
-  gravel:      std({ color: 0x796b5a, roughness: 1.0 }),
-  gravelDark:  std({ color: 0x554b40, roughness: 1.0 }),
-  lawn:        std({ color: 0x163d27, roughness: .98 }),
-  flowerRose:  std({ color: 0xc84d6f, roughness: .75, emissive: 0x3a0e1c, emissiveIntensity: .35 }),
-  flowerGold:  std({ color: 0xf0b650, roughness: .75, emissive: 0x4a2a06, emissiveIntensity: .4 }),
-  flowerLilac: std({ color: 0x9a7de0, roughness: .75, emissive: 0x22133d, emissiveIntensity: .3 }),
-  basinWater:  std({ color: 0x0b3948, roughness: .08, metalness: .55, emissive: 0x08242c, emissiveIntensity: .55 }),
+  hedge:       foliageMat(0x2b5a3d),
+  hedgeLight:  foliageMat(0x3b7149),
+  pineDark:    foliageMat(0x1e4638),
+  pineMid:     foliageMat(0x2a5642),
+  marble:      marbleMat(0xe4e2de),
+  gravel:      gravelMat(0xa59580),
+  gravelDark:  gravelMat(0x7b7062),
+  lawn:        grassMat(0x2e5d3f),
+  flowerRose:  std({ color: 0xc85578, roughness: .88, metalness: 0, emissive: 0x2a0a14, emissiveIntensity: .08 }),
+  flowerGold:  std({ color: 0xefbb58, roughness: .88, metalness: 0, emissive: 0x2f1c04, emissiveIntensity: .08 }),
+  flowerLilac: std({ color: 0xa388e4, roughness: .88, metalness: 0, emissive: 0x1a0e2e, emissiveIntensity: .07 }),
+  basinWater:  waterMat(0x0b2f3c, { emissive: 0x03151c, emissiveIntensity: .22 }),
   fountainSpray: new THREE.MeshBasicMaterial({ color: hdr(1.15, 1.55, 2.05), transparent: true, opacity: .42, blending: THREE.AdditiveBlending, depthWrite: false }),
   gothicStone: stoneMat(0xd9cfba, { roughness: .9, metalness: .02, emissive: 0x191510, emissiveIntensity: .05 }),
   gothicDark:  stoneMat(0x8b8172, { roughness: .96, metalness: .02 }),
-  ice:         std({ color: 0xbfe0ff, roughness: 0.22, metalness: 0.05, transparent: true, opacity: 0.82, emissive: 0x18293a, emissiveIntensity: 0.35 }),
+  ice:         std({ color: 0xcfe8ff, roughness: 0.14, metalness: 0.0, transparent: true, opacity: 0.78, emissive: 0x14222e, emissiveIntensity: 0.16, envMapIntensity: 1.25 }),
   winGothic: new THREE.MeshBasicMaterial({ map: gothicWinTex, color: hdr(1.85, 1.42, 0.86), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
   winGothicCool: new THREE.MeshBasicMaterial({ map: gothicWinTex, color: hdr(0.86, 1.12, 1.5), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
   roseGlass: new THREE.MeshBasicMaterial({ map: roseGlassTex, color: hdr(1.55, 1.3, 1.0), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
-  glassDome: std({ color: 0x1f6f72, roughness: .18, metalness: .35, emissive: 0x0c4a4f, emissiveIntensity: .85, transparent: true, opacity: .92 }),
+  glassDome: std({ color: 0x287278, roughness: .09, metalness: 0.0, emissive: 0x0a3034, emissiveIntensity: .28, transparent: true, opacity: .68, envMapIntensity: 1.2 }),
   tileRed: roofMat(0xa45e4c, 0x120806),
   tileOrange: roofMat(0xb16b51, 0x140907),
   shutter: woodMat(0x406751, { roughness: .92, metalness: .05 }),
   brickRed: brickMat(0xb85a43),
-  flagBlue: std({ color: 0x2a4488, roughness: .7, emissive: 0x0c142e, emissiveIntensity: .35 }),
-  flagWhite: std({ color: 0xeeeae0, roughness: .7, emissive: 0x2a2a28, emissiveIntensity: .3 }),
-  flagRed: std({ color: 0xb5372f, roughness: .7, emissive: 0x300b09, emissiveIntensity: .35 }),
+  flagBlue: clothMat(0x324f9a, { emissive: 0x0a1228, emissiveIntensity: .12 }),
+  flagWhite: clothMat(0xeeeae0, { emissive: 0x1e1e1c, emissiveIntensity: .08 }),
+  flagRed: clothMat(0xc03d34, { emissive: 0x280907, emissiveIntensity: .10 }),
 });
 
 /* =========================================================================
@@ -4505,7 +4808,7 @@ function buildAlpineScene() {
     }
     cg.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
     cg.computeVertexNormals();
-    const crag = new THREE.Mesh(cg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .97, metalness: .02 }));
+    const crag = new THREE.Mesh(cg, new THREE.MeshStandardMaterial({ vertexColors: true, color: new THREE.Color(1.14, 1.14, 1.14), map: cloneTexRepeat(rockTex, 20, 20), normalMap: cloneTexRepeat(rockMaps.normal, 20, 20), normalScale: new THREE.Vector2(0.7, 0.7), roughnessMap: cloneTexRepeat(rockMaps.rough, 20, 20), roughness: 1.0, metalness: 0.02 }));
     crag.receiveShadow = true; crag.castShadow = true; root.add(crag);
   }
   // 雪山：四层连续雪岭（实心环状山体，山脊线摆动 + 多频脊状尖峰 + 雪沟岩脊切碎 + 裸岩条带；无独立三角锥）
@@ -4926,7 +5229,7 @@ function buildManorScene() {
     }
     pg.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
     pg.computeVertexNormals();
-    const lawnMesh = new THREE.Mesh(pg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .98, metalness: 0 }));
+    const lawnMesh = new THREE.Mesh(pg, new THREE.MeshStandardMaterial({ vertexColors: true, color: new THREE.Color(1.22, 1.22, 1.22), map: cloneTexRepeat(grassTex, 16, 12), normalMap: cloneTexRepeat(grassMaps.normal, 16, 12), normalScale: new THREE.Vector2(0.5, 0.5), roughnessMap: cloneTexRepeat(grassMaps.rough, 16, 12), roughness: 1.0, metalness: 0 }));
     lawnMesh.receiveShadow = true; root.add(lawnMesh);
   }
   /* —— 山谷地貌：三层实体丘陵环（近坡密林 → 中坡林带 → 远山青黛），坡脚零星村舍灯火 —— */
